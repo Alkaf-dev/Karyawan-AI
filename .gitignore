@@ -1,0 +1,56 @@
+# Environment / secrets
+.env
+.env.local
+.env.production
+.env.staging
+.env.*.local
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/
+
+# Backend runtime data
+backend/data/
+backend/media_output/
+backend/.env
+backend/test.db
+backend/.coverage
+
+# Node / Next
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+npm-debug.log*
+.eslintcache
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Docker volumes
+pgdata/
+redisdata/
+
+# Deployment artifacts
+deploy/*.zip
+deploy/**/*.tar.gz
+
+# VPS runtime files
+backups/
+.owner-credentials

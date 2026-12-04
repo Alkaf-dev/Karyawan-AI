@@ -1,0 +1,779 @@
+from __future__ import annotations
+
+import difflib
+import re
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import NotFoundError, ProviderNotConfiguredError, ValidationError
+from app.models.agent import AgentExecutionLog, AIAgent
+from app.models.business import Business, BusinessBrand
+from app.models.content import (
+    ContentAsset,
+    ContentCalendar,
+    ContentCalendarItem,
+    ContentIdea,
+    ContentProject,
+    ContentReview,
+    ContentScript,
+    ContentVersion,
+    MediaFile,
+)
+from app.models.social import SocialPost
+from app.services.agent_registry import resolve_agent
+from app.services.ai import LLMService
+from app.services.budget import BudgetService
+from app.services.media import MediaService, ffmpeg_available, probe_duration_seconds
+from app.services.storage import LocalStorage, get_storage
+
+PLATFORM_LIMITS = {
+    "youtube": {"title_max": 100, "description_max": 5000, "caption_max": 5000},
+    "tiktok": {"title_max": 150, "caption_max": 2200},
+    "instagram": {"caption_max": 2200, "requires_media": True},
+    "facebook": {"caption_max": 63206},
+    "x": {"caption_max": 280},
+    "pinterest": {"title_max": 100, "description_max": 500, "requires_media": True},
+}
+
+BANNED_CLAIM_PATTERNS = [
+    r"guaranteed (income|profit|results|earnings)",
+    r"risk[- ]free (investment|profit)",
+    r"get rich quick",
+    r"100% (profit|guaranteed)",
+    r"double your (money|income) guaranteed",
+]
+
+PLACEHOLDER_PATTERNS = [r"lorem ipsum", r"\[insert[^\]]*\]", r"\bTODO\b", r"\bTBD\b", r"as an ai language model"]
+
+
+class ContentFactory:
+    def __init__(self, db: Session):
+        self.db = db
+
+    # ----------------------------------------------------------------- helpers
+    def _require_project(self, project_id: uuid.UUID, business_id: uuid.UUID) -> ContentProject:
+        project = self.db.get(ContentProject, project_id)
+        if not project or project.business_id != business_id:
+            raise NotFoundError("Content project not found")
+        return project
+
+    def _agent(self, business_id: uuid.UUID, role_key: str) -> AIAgent | None:
+        return resolve_agent(self.db, business_id, role_key)
+
+    def _run_llm(
+        self,
+        *,
+        business: Business,
+        role_key: str,
+        system: str,
+        prompt: str,
+        task_type: str,
+        max_tokens: int = 3000,
+    ):
+        agent = self._agent(business.id, role_key)
+        estimate = Decimal("0.02") if task_type not in {"strategy"} else Decimal("0.05")
+        budget = BudgetService(self.db)
+        budget.check_can_spend(business.id, estimate)
+        llm = LLMService(self.db)
+        result = llm.complete(
+            [{"role": "user", "content": prompt}],
+            system=system,
+            provider=agent.provider if agent and agent.provider else None,
+            model=agent.model if agent and agent.model else None,
+            json_mode=True,
+            max_tokens=max_tokens,
+            business_id=business.id,
+            agent_id=agent.id if agent else None,
+            request_type=task_type,
+        )
+        budget.record_ai_spend(business.id, result.cost_usd, reason=task_type)
+        if agent:
+            self.db.add(
+                AgentExecutionLog(
+                    agent_id=agent.id,
+                    business_id=business.id,
+                    step=task_type,
+                    status="success",
+                    input_summary=prompt[:2000],
+                    output_summary=result.text[:4000],
+                    tokens_in=result.input_tokens,
+                    tokens_out=result.output_tokens,
+                    cost_usd=result.cost_usd,
+                    duration_ms=result.latency_ms,
+                    meta={"provider": result.provider, "model": result.model},
+                )
+            )
+            self.db.commit()
+        return result, agent
+
+    # --------------------------------------------------------------- ideation
+    def generate_ideas(
+        self,
+        business: Business,
+        *,
+        project_id: uuid.UUID | None,
+        topic: str,
+        platform: str,
+        count: int,
+        objective: str = "",
+    ) -> list[ContentIdea]:
+        brand = self.db.scalar(select(BusinessBrand).where(BusinessBrand.business_id == business.id))
+        prompt = (
+            f"Business: {business.name}. Niche: {business.niche or 'unspecified'}.\n"
+            f"Brand voice: {brand.tone_of_voice if brand else 'not set'}.\n"
+            f"Platform: {platform}. Topic: {topic}. Objective: {objective or 'audience growth'}.\n"
+            f"Generate {count} distinct content ideas tailored to the platform.\n"
+            "Return JSON: {\"ideas\": [{\"title\", \"hook\", \"angle\", \"target_audience\", "
+            "\"search_intent\", \"outline\" (array of 3-6 strings), \"effort_estimate\", "
+            "\"strategic_objective\", \"monetization_relevance\"}]}. "
+            "No fabricated trends or metrics. Ideas must be original and specific."
+        )
+        result, _agent = self._run_llm(
+            business=business,
+            role_key="content_strategist",
+            system="You are an expert content strategist. Return valid JSON only.",
+            prompt=prompt,
+            task_type="ideation",
+        )
+        data = result.try_json()
+        raw_ideas = []
+        if isinstance(data, dict):
+            raw_ideas = data.get("ideas", [])
+        elif isinstance(data, list):
+            raw_ideas = data
+        if not raw_ideas:
+            raise ProviderNotConfiguredError(
+                "The content provider returned an unusable ideation payload. No ideas were created.",
+                details={"status": "invalid_provider_output"},
+            )
+        ideas: list[ContentIdea] = []
+        for item in raw_ideas[:count]:
+            if not isinstance(item, dict) or not item.get("title"):
+                continue
+            idea = ContentIdea(
+                business_id=business.id,
+                project_id=project_id,
+                title=str(item["title"])[:300],
+                hook=str(item.get("hook") or "")[:1000],
+                angle=str(item.get("angle") or "")[:2000],
+                target_audience=str(item.get("target_audience") or "")[:1000],
+                search_intent=str(item.get("search_intent") or "informational")[:100],
+                outline=item.get("outline") or [],
+                effort_estimate=str(item.get("effort_estimate") or "medium")[:40],
+                strategic_objective=str(item.get("strategic_objective") or objective)[:500],
+                monetization_relevance=str(item.get("monetization_relevance") or "")[:500],
+                status="proposed",
+            )
+            self.db.add(idea)
+            ideas.append(idea)
+        if not ideas:
+            raise ProviderNotConfiguredError("No valid ideas parsed from provider output.")
+        self.db.commit()
+        for idea in ideas:
+            self.db.refresh(idea)
+        return ideas
+
+    # ----------------------------------------------------------------- script
+    def generate_script(
+        self,
+        business: Business,
+        project: ContentProject,
+        *,
+        language: str = "en",
+        duration_minutes: int = 8,
+        tone: str = "",
+    ) -> ContentScript:
+        brand = self.db.scalar(select(BusinessBrand).where(BusinessBrand.business_id == business.id))
+        version = (
+            self.db.scalar(
+                select(func.coalesce(func.max(ContentScript.version), 0)).where(
+                    ContentScript.project_id == project.id
+                )
+            )
+            or 0
+        ) + 1
+        prompt = (
+            f"Business: {business.name}. Project: {project.title}. Audience: {project.target_audience or 'general'}.\n"
+            f"Objective: {project.objective or 'audience value'}.\n"
+            f"Language: {language}. Target length: {duration_minutes} minutes. Tone: {tone or (brand.tone_of_voice if brand else 'clear, credible, engaging')}.\n"
+            "Write a complete video script. Return JSON with keys: title, hook, body (markdown with sections), cta.\n"
+            "The hook must be truthful. Include [SOURCE NEEDED] markers where factual claims require citation. "
+            "Do not fabricate studies, numbers, quotes or news."
+        )
+        result, _ = self._run_llm(
+            business=business,
+            role_key="scriptwriter",
+            system="You are a meticulous scriptwriter. Return valid JSON only.",
+            prompt=prompt,
+            task_type="script",
+            max_tokens=6000,
+        )
+        data = result.try_json()
+        if not isinstance(data, dict):
+            raise ProviderNotConfiguredError("Script provider returned an unusable payload; no script saved.")
+        body = str(data.get("body") or "")
+        script = ContentScript(
+            project_id=project.id,
+            business_id=business.id,
+            version=version,
+            language=language,
+            title=str(data.get("title") or project.title)[:300],
+            hook=str(data.get("hook") or "")[:5000],
+            body=body,
+            cta=str(data.get("cta") or "")[:3000],
+            word_count=len(re.findall(r"\b\w+\b", f"{data.get('hook','')} {body} {data.get('cta','')}")),
+            fact_check_status="unchecked",
+        )
+        self.db.add(script)
+        project.status = "script_ready"
+        self.db.add(project)
+        self.db.add(
+            ContentVersion(project_id=project.id, version=version, snapshot={"script": data})
+        )
+        self.db.commit()
+        self.db.refresh(script)
+        return script
+
+    # -------------------------------------------------------------------- seo
+    def generate_seo(self, business: Business, project: ContentProject, keyword_notes: str = "") -> dict:
+        prompt = (
+            f"Create SEO metadata for: {project.title}. Platform(s): {project.platforms}. "
+            f"Audience: {project.target_audience or 'general'}. Keyword notes: {keyword_notes or 'none'}.\n"
+            "Return JSON: {\"titles\": [5 options], \"description\": \"with chapters\", \"tags\": [15], "
+            "\"chapters\": [{\"timestamp\": \"00:00\", \"title\": \"...\"}], \"thumbnail_text\": [3 options]}. "
+            "No misleading titles or claims."
+        )
+        result, _ = self._run_llm(
+            business=business,
+            role_key="seo_specialist",
+            system="You are an SEO specialist. Return valid JSON only.",
+            prompt=prompt,
+            task_type="seo",
+        )
+        data = result.try_json()
+        if not isinstance(data, dict):
+            raise ProviderNotConfiguredError("SEO provider returned an unusable payload.")
+        asset = ContentAsset(
+            project_id=project.id,
+            business_id=business.id,
+            asset_type="seo_metadata",
+            name=f"SEO metadata v{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}",
+            storage_url="",
+            mime_type="application/json",
+            meta=data,
+        )
+        self.db.add(asset)
+        self.db.commit()
+        return data
+
+    # ---------------------------------------------------------------- calendar
+    def generate_calendar(
+        self,
+        business: Business,
+        *,
+        name: str,
+        month: str,
+        platform: str,
+        posts_per_week: int = 3,
+        topics: list[str] | None = None,
+    ) -> ContentCalendar:
+        prompt = (
+            f"Build a {month} content calendar for {business.name} (niche: {business.niche or 'general'}) "
+            f"for platform {platform} with about {posts_per_week} items per week. Topics: {topics or 'choose relevant pillars'}.\n"
+            f"Return JSON: {{\"items\": [{{\"date\": \"{month}-DD\", \"title\": \"...\", \"content_type\": \"...\", "
+            "\"notes\": \"...\"}}]}}. Dates must be valid for {month}. Stay truthful; no invented trends."
+        )
+        result, _ = self._run_llm(
+            business=business,
+            role_key="content_strategist",
+            system="You are a content planning specialist. Return valid JSON only.",
+            prompt=prompt,
+            task_type="content_plan",
+            max_tokens=5000,
+        )
+        data = result.try_json()
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ProviderNotConfiguredError("Calendar provider returned an unusable payload.")
+        calendar = ContentCalendar(business_id=business.id, name=name, month=month, status="planned")
+        self.db.add(calendar)
+        self.db.flush()
+        created = 0
+        for item in data["items"]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                scheduled = date.fromisoformat(str(item.get("date")))
+            except ValueError:
+                continue
+            if scheduled.strftime("%Y-%m") != month:
+                continue
+            self.db.add(
+                ContentCalendarItem(
+                    calendar_id=calendar.id,
+                    business_id=business.id,
+                    platform=platform,
+                    scheduled_date=scheduled,
+                    title=str(item.get("title") or "Untitled")[:300],
+                    notes=str(item.get("notes") or "")[:1000],
+                )
+            )
+            created += 1
+        if created == 0:
+            self.db.rollback()
+            raise ProviderNotConfiguredError("No valid calendar dates were produced by the provider.")
+        self.db.commit()
+        self.db.refresh(calendar)
+        return calendar
+
+    # -------------------------------------------------------------- fact check
+    def fact_check(self, business: Business, script: ContentScript, sources: list[str]) -> ContentReview:
+        if not sources:
+            script.fact_check_status = "sources_required"
+            self.db.add(script)
+            review = ContentReview(
+                project_id=script.project_id,
+                business_id=business.id,
+                review_type="fact_check",
+                status="needs_sources",
+                score=None,
+                findings=["No sources supplied. Claims cannot be verified; publishing should treat claims as unverified."],
+                notes="Fact checking requires owner-provided sources or a configured research retrieval provider.",
+            )
+            self.db.add(review)
+            self.db.commit()
+            self.db.refresh(review)
+            return review
+        agent = self._agent(business.id, "fact_checker")
+        result, _ = self._run_llm(
+            business=business,
+            role_key="fact_checker",
+            system=(
+                "You are a strict fact checker. Only validate claims that are explicitly supported by the supplied "
+                "sources. Return JSON: {\"verdict\":\"pass|fail|partial\", \"findings\":[...], \"score\":0-100}."
+            ),
+            prompt=(
+                f"SOURCES:\n" + "\n".join(f"- {s}" for s in sources[:20]) + f"\n\nSCRIPT:\n{script.body[:12000]}"
+            ),
+            task_type="fact_check",
+        )
+        data = result.try_json() or {}
+        verdict = str(data.get("verdict") or "partial").lower()
+        if verdict not in {"pass", "fail", "partial"}:
+            verdict = "partial"
+        review = ContentReview(
+            project_id=script.project_id,
+            business_id=business.id,
+            reviewer_agent_id=agent.id if agent else None,
+            review_type="fact_check",
+            status="passed" if verdict == "pass" else "failed",
+            score=Decimal(str(data.get("score"))) if data.get("score") is not None else None,
+            findings=data.get("findings") or [],
+            notes=f"Verdict: {verdict}. Checked against {len(sources)} supplied source(s).",
+        )
+        script.fact_check_status = "verified" if verdict == "pass" else verdict
+        self.db.add_all([review, script])
+        self.db.commit()
+        self.db.refresh(review)
+        return review
+
+    # -------------------------------------------------------------------- qa
+    def run_qa(
+        self,
+        business: Business,
+        project: ContentProject,
+        review_types: list[str] | None = None,
+    ) -> list[ContentReview]:
+        review_types = review_types or ["quality", "duplication", "compliance", "platform_policy"]
+        scripts = self.db.scalars(
+            select(ContentScript)
+            .where(ContentScript.project_id == project.id)
+            .order_by(ContentScript.version.desc())
+        ).all()
+        latest = scripts[0] if scripts else None
+        body = (latest.body if latest else "") or project.description
+        full_text = f"{latest.hook if latest else ''} {body} {latest.cta if latest else ''}".strip()
+        findings: dict[str, list[str]] = {key: [] for key in review_types}
+        scores: dict[str, Decimal] = {}
+
+        if "quality" in review_types:
+            if not full_text:
+                findings["quality"].append("No script or descriptive content exists for review.")
+            else:
+                words = len(re.findall(r"\b\w+\b", full_text))
+                if words < 80:
+                    findings["quality"].append(f"Content is very short ({words} words); insufficient depth for publishing.")
+                for pattern in PLACEHOLDER_PATTERNS:
+                    if re.search(pattern, full_text, re.IGNORECASE):
+                        findings["quality"].append(f"Placeholder or meta text detected: {pattern}")
+                for pattern in BANNED_CLAIM_PATTERNS:
+                    if re.search(pattern, full_text, re.IGNORECASE):
+                        findings["quality"].append(f"Misleading claim pattern detected: {pattern}")
+                if "[SOURCE NEEDED]" in full_text:
+                    findings["quality"].append("Unresolved [SOURCE NEEDED] markers remain.")
+            scores["quality"] = Decimal("55") if findings["quality"] else Decimal("88")
+
+        if "duplication" in review_types:
+            others = self.db.scalars(
+                select(ContentScript).where(
+                    ContentScript.business_id == business.id,
+                    ContentScript.project_id != project.id,
+                )
+            ).all()
+            worst = 0.0
+            for other in others:
+                ratio = difflib.SequenceMatcher(None, full_text[:6000], other.body[:6000]).ratio()
+                worst = max(worst, ratio)
+            if worst >= 0.92:
+                findings["duplication"].append(f"High similarity ({worst:.2f}) to existing content; possible duplicate.")
+            scores["duplication"] = Decimal("50") if findings["duplication"] else Decimal("90")
+
+        if "compliance" in review_types:
+            if not full_text:
+                findings["compliance"].append("Nothing to review.")
+            synthetic_terms = ["ai-generated", "ai generated", "synthetic voice", "generated with ai"]
+            if any(term in full_text.lower() for term in synthetic_terms):
+                findings["compliance"].append(
+                    "Synthetic media mentioned — ensure the required AI disclosure is visible on the platform."
+                )
+            if re.search(r"(medical|legal|financial) advice", full_text, re.IGNORECASE):
+                findings["compliance"].append("Potential regulated-advice claim; add disclaimer and review platform rules.")
+            scores["compliance"] = Decimal("70") if findings["compliance"] else Decimal("90")
+
+        if "platform_policy" in review_types:
+            for platform in project.platforms or []:
+                limits = PLATFORM_LIMITS.get(platform)
+                if not limits:
+                    findings["platform_policy"].append(f"Unknown platform '{platform}'; no policy limits loaded.")
+                    continue
+                title = latest.title if latest else project.title
+                if limits.get("title_max") and len(title) > limits["title_max"]:
+                    findings["platform_policy"].append(
+                        f"{platform}: title exceeds {limits['title_max']} characters."
+                    )
+                if limits.get("caption_max") and len(full_text) > limits["caption_max"] * 10:
+                    findings["platform_policy"].append(
+                        f"{platform}: script content far exceeds caption guidance ({limits['caption_max']}) — adapt before publishing."
+                    )
+                if limits.get("requires_media") and not (
+                    self.db.scalar(
+                        select(func.count(ContentAsset.id)).where(
+                            ContentAsset.project_id == project.id,
+                            ContentAsset.asset_type.in_(["image", "thumbnail", "video"]),
+                        )
+                    )
+                ):
+                    findings["platform_policy"].append(f"{platform}: media is required but no image/video asset exists.")
+            scores["platform_policy"] = Decimal("60") if findings["platform_policy"] else Decimal("92")
+
+        agent = self._agent(business.id, "content_quality_reviewer")
+        reviews: list[ContentReview] = []
+        for review_type in review_types:
+            status = "failed" if findings[review_type] else "passed"
+            review = ContentReview(
+                project_id=project.id,
+                business_id=business.id,
+                reviewer_agent_id=agent.id if agent else None,
+                review_type=review_type,
+                status=status,
+                score=scores.get(review_type),
+                findings=findings[review_type],
+                notes="Deterministic QA gate (no fabricated judgments).",
+            )
+            self.db.add(review)
+            reviews.append(review)
+
+        project.status = "qa_failed" if any(r.status == "failed" for r in reviews) else "qa_passed"
+        self.db.add(project)
+        if agent:
+            self.db.add(
+                AgentExecutionLog(
+                    agent_id=agent.id,
+                    business_id=business.id,
+                    step="qa_review",
+                    status="success",
+                    input_summary=f"QA {project.title}",
+                    output_summary="; ".join(
+                        f"{r.review_type}:{r.status}" for r in reviews
+                    )[:4000],
+                    meta={"reviews": len(reviews)},
+                )
+            )
+        self.db.commit()
+        for review in reviews:
+            self.db.refresh(review)
+        return reviews
+
+    def assert_publishable(self, project: ContentProject, platform: str) -> None:
+        latest_by_type: dict[str, ContentReview] = {}
+        reviews = self.db.scalars(
+            select(ContentReview)
+            .where(ContentReview.project_id == project.id)
+            .order_by(ContentReview.created_at.asc())
+        ).all()
+        for review in reviews:
+            latest_by_type[review.review_type] = review
+        blockers = [
+            f"{rtype}: {review.status} {review.findings or ''}".strip()
+            for rtype, review in latest_by_type.items()
+            if review.status not in {"passed"}
+        ]
+        if not latest_by_type:
+            blockers.append("No QA reviews exist. Run QA before publishing.")
+        if "quality" not in latest_by_type:
+            blockers.append("Quality review is required.")
+        if "platform_policy" not in latest_by_type:
+            blockers.append("Platform policy review is required.")
+        if blockers:
+            raise ValidationError(
+                "Content QA gate blocked publishing.",
+                details={"blockers": blockers, "status": "qa_blocked"},
+            )
+
+    # ----------------------------------------------------------- media helpers
+    def generate_thumbnail(self, business: Business, project: ContentProject, prompt: str | None = None) -> ContentAsset:
+        media = MediaService(self.db)
+        used_prompt = prompt or (
+            f"High-clarity YouTube thumbnail base image for '{project.title}'. "
+            "Truthful, no misleading clickbait, bold focal subject, space for short title text, "
+            f"brand-aligned colors. Audience: {project.target_audience or 'general'}."
+        )
+        url, path = media.generate_image(
+            used_prompt, business_id=business.id, aspect_ratio="16:9", filename_prefix="thumbnail"
+        )
+        asset = ContentAsset(
+            project_id=project.id,
+            business_id=business.id,
+            asset_type="thumbnail",
+            name=f"Thumbnail for {project.title}"[:300],
+            storage_url=url,
+            mime_type="image/png",
+            meta={"prompt": used_prompt, "provider": "openai", "model": "image", "license": "generated"},
+        )
+        self.db.add(asset)
+        self.db.add(
+            MediaFile(
+                business_id=business.id,
+                project_id=project.id,
+                filename=path.name,
+                path=str(path),
+                mime_type="image/png",
+                size_bytes=path.stat().st_size,
+                source="generated",
+                license_note="Generated by configured provider; commercial use subject to provider terms.",
+            )
+        )
+        self.db.commit()
+        self.db.refresh(asset)
+        return asset
+
+    def generate_voiceover(
+        self, business: Business, project: ContentProject, text: str | None = None
+    ) -> ContentAsset:
+        if not text:
+            script = self.db.scalar(
+                select(ContentScript)
+                .where(ContentScript.project_id == project.id)
+                .order_by(ContentScript.version.desc())
+            )
+            if not script:
+                raise ValidationError("No script exists. Generate a script before voice-over.")
+            text = f"{script.hook}\n{script.body}\n{script.cta}"
+        media = MediaService(self.db)
+        url, path = media.synthesize_speech(text, business_id=business.id, filename_prefix="narration")
+        duration = probe_duration_seconds(path)
+        asset = ContentAsset(
+            project_id=project.id,
+            business_id=business.id,
+            asset_type="audio",
+            name=f"Narration for {project.title}"[:300],
+            storage_url=url,
+            mime_type="audio/mpeg",
+            meta={
+                "duration_seconds": duration,
+                "duration_source": "ffprobe" if duration else "unavailable",
+                "provider": "openai",
+            },
+        )
+        self.db.add(asset)
+        self.db.add(
+            MediaFile(
+                business_id=business.id,
+                project_id=project.id,
+                filename=path.name,
+                path=str(path),
+                mime_type="audio/mpeg",
+                size_bytes=path.stat().st_size,
+                source="generated",
+                license_note="Generated narration.",
+            )
+        )
+        self.db.commit()
+        self.db.refresh(asset)
+        return asset
+
+    def render_video(self, business: Business, project: ContentProject, aspect_ratio: str = "16:9") -> ContentAsset:
+        image_asset = self.db.scalar(
+            select(ContentAsset)
+            .where(
+                ContentAsset.project_id == project.id,
+                ContentAsset.asset_type.in_(["thumbnail", "image"]),
+            )
+            .order_by(ContentAsset.created_at.desc())
+        )
+        audio_asset = self.db.scalar(
+            select(ContentAsset)
+            .where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "audio")
+            .order_by(ContentAsset.created_at.desc())
+        )
+        if not image_asset or not audio_asset:
+            raise ValidationError(
+                "Video rendering requires an image asset and a narration asset for this project."
+            )
+        if not ffmpeg_available():
+            from app.core.errors import MediaToolNotConfiguredError
+
+            raise MediaToolNotConfiguredError(
+                "FFmpeg is not installed. Video assembly is unavailable on this host.",
+                details={"status": "media_tool_missing"},
+            )
+        storage = get_storage()
+        image_path = _local_path_from_url(storage, image_asset.storage_url)
+        audio_path = _local_path_from_url(storage, audio_asset.storage_url)
+        if not image_path.exists() or not audio_path.exists():
+            raise ValidationError("Stored media files are missing from local storage.")
+        duration = probe_duration_seconds(audio_path)
+        subtitle_asset = None
+        if duration:
+            script = self.db.scalar(
+                select(ContentScript)
+                .where(ContentScript.project_id == project.id)
+                .order_by(ContentScript.version.desc())
+            )
+            if script:
+                srt_path = storage.root / "subtitles" / f"{project.id}-{uuid.uuid4().hex[:6]}.srt"
+                MediaService.build_srt(
+                    f"{script.hook} {script.body} {script.cta}", duration, srt_path
+                )
+                subtitle_asset = ContentAsset(
+                    project_id=project.id,
+                    business_id=business.id,
+                    asset_type="subtitle",
+                    name="Generated subtitles (estimated linear timing)",
+                    storage_url=f"/media/subtitles/{srt_path.name}",
+                    mime_type="application/x-subrip",
+                    meta={"timing": "estimated_linear_from_ffprobe_duration", "duration_seconds": duration},
+                )
+                self.db.add(subtitle_asset)
+        media = MediaService(self.db)
+        render_path = media.assemble_video(
+            image_path=image_path,
+            audio_path=audio_path,
+            aspect_ratio=aspect_ratio,
+            subtitle_path=_local_path_from_url(storage, subtitle_asset.storage_url) if subtitle_asset else None,
+        )
+        url, path = media.persist_render(render_path)
+        asset = ContentAsset(
+            project_id=project.id,
+            business_id=business.id,
+            asset_type="video",
+            name=f"Render for {project.title}"[:300],
+            storage_url=url,
+            mime_type="video/mp4",
+            meta={
+                "aspect_ratio": aspect_ratio,
+                "duration_seconds": duration,
+                "duration_source": "ffprobe" if duration else "unavailable",
+                "subtitles": subtitle_asset.storage_url if subtitle_asset else None,
+            },
+        )
+        self.db.add(asset)
+        self.db.add(
+            MediaFile(
+                business_id=business.id,
+                project_id=project.id,
+                filename=path.name,
+                path=str(path),
+                mime_type="video/mp4",
+                size_bytes=path.stat().st_size,
+                source="generated",
+                license_note="Assembled from project assets with FFmpeg.",
+            )
+        )
+        project.status = "media_ready"
+        self.db.add(project)
+        self.db.commit()
+        self.db.refresh(asset)
+        return asset
+
+    # ---------------------------------------------------------------- repurpose
+    def repurpose(self, business: Business, project: ContentProject, platforms: list[str]) -> list[SocialPost]:
+        return [post for _, post in self.repurpose_by_platform(business, project, platforms)]
+
+    def repurpose_by_platform(
+        self, business: Business, project: ContentProject, platforms: list[str]
+    ) -> list[tuple[str, SocialPost]]:
+        script = self.db.scalar(
+            select(ContentScript)
+            .where(ContentScript.project_id == project.id)
+            .order_by(ContentScript.version.desc())
+        )
+        if not script:
+            raise ValidationError("Generate a script before repurposing content.")
+        prompt = (
+            f"Adapt this master script for platforms {platforms}. Each version must be native to its platform, "
+            "not a blind copy. Return JSON: {\"variants\": [{\"platform\", \"caption\" (platform-appropriate), "
+            "\"hashtags\" (array), \"hook\", \"format_notes\", \"disclosure\"}]}.\n"
+            f"MASTER SCRIPT:\n{script.body[:9000]}"
+        )
+        result, _ = self._run_llm(
+            business=business,
+            role_key="copywriter",
+            system="You are a platform-native copywriter. Return valid JSON only. No misleading claims.",
+            prompt=prompt,
+            task_type="copy",
+            max_tokens=4000,
+        )
+        data = result.try_json() or {}
+        variants = data.get("variants") if isinstance(data, dict) else None
+        if not isinstance(variants, list):
+            raise ProviderNotConfiguredError("Repurposing provider returned an unusable payload.")
+        created: list[tuple[str, SocialPost]] = []
+        seen: set[str] = set()
+        for variant in variants:
+            if not isinstance(variant, dict):
+                continue
+            platform = str(variant.get("platform") or "").lower()
+            if platform not in platforms or platform in seen:
+                continue
+            post = SocialPost(
+                business_id=business.id,
+                content_project_id=project.id,
+                title=project.title,
+                caption=str(variant.get("caption") or "")[:10000],
+                hashtags=variant.get("hashtags") or [],
+                status="draft",
+            )
+            self.db.add(post)
+            created.append((platform, post))
+            seen.add(platform)
+        self.db.commit()
+        for _, post in created:
+            self.db.refresh(post)
+        return created
+
+
+def _local_path_from_url(storage: LocalStorage, url: str):
+    from pathlib import Path
+
+    if url.startswith("/media/"):
+        return storage.root / Path(url[len("/media/") :])
+    return storage.root / Path(url).name
+
+
+def get_content_factory(db: Session) -> ContentFactory:
+    return ContentFactory(db)

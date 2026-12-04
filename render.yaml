@@ -1,0 +1,80 @@
+services:
+  - type: web
+    name: karyawan-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: 'sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT"'
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    domains:
+      - karyawan-api.bysherzad.web.id
+    envVars:
+      - key: APP_NAME
+        value: Karyawan AI
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_SECRET_KEY
+        generateValue: true
+      - key: APP_ENCRYPTION_KEY
+        sync: false
+      - key: APP_RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: APP_LOG_LEVEL
+        value: INFO
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "720"
+      - key: REFRESH_TOKEN_EXPIRE_DAYS
+        value: "7"
+      - key: APP_BASE_URL
+        value: https://karyawan-api.bysherzad.web.id
+      - key: APP_FRONTEND_URL
+        value: https://bysherzad.web.id
+      - key: APP_CORS_ORIGINS
+        value: https://bysherzad.web.id,https://www.bysherzad.web.id
+      - key: DATABASE_URL
+        sync: false
+      - key: SQL_ECHO
+        value: "false"
+      - key: CELERY_TASK_ALWAYS_EAGER
+        value: "true"
+      - key: AUTONOMY_ENABLED
+        value: "false"
+      - key: PUBLIC_SIGNUP_ENABLED
+        value: "true"
+      - key: PAYMENT_PROVIDER
+        value: manual
+      - key: MANUAL_PAYMENT_INSTRUCTIONS
+        sync: false
+      - key: MIDTRANS_SERVER_KEY
+        sync: false
+      - key: MIDTRANS_CLIENT_KEY
+        sync: false
+      - key: MIDTRANS_IS_PRODUCTION
+        value: "false"
+      - key: FIRST_OWNER_EMAIL
+        sync: false
+      - key: FIRST_OWNER_PASSWORD
+        sync: false
+      - key: FIRST_OWNER_NAME
+        value: Business Owner
+      - key: STORAGE_BACKEND
+        value: local
+      - key: STORAGE_LOCAL_DIR
+        value: /tmp/media
+      - key: FFMPEG_BINARY
+        value: ffmpeg
+      - key: YOUTUBE_REDIRECT_URI
+        value: https://karyawan-api.bysherzad.web.id/api/v1/integrations/youtube/callback
+      - key: META_REDIRECT_URI
+        value: https://karyawan-api.bysherzad.web.id/api/v1/integrations/meta/callback
+      - key: TIKTOK_REDIRECT_URI
+        value: https://karyawan-api.bysherzad.web.id/api/v1/integrations/tiktok/callback
+      - key: X_REDIRECT_URI
+        value: https://karyawan-api.bysherzad.web.id/api/v1/integrations/x/callback
+      - key: PINTEREST_REDIRECT_URI
+        value: https://karyawan-api.bysherzad.web.id/api/v1/integrations/pinterest/callback

@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import json
+
+from starlette.websockets import WebSocketDisconnect
+
+
+def _snapshot(client, headers, business_id):
+    response = client.get(f"/api/v1/businesses/{business_id}/office", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_office_snapshot_seeds_layout_and_real_employees(client, business, owner_headers):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    assert snapshot["building"]["business_id"] == business["id"]
+    assert len(snapshot["rooms"]) == 15
+    room_keys = {room["key"] for room in snapshot["rooms"]}
+    assert {
+        "ceo_hq",
+        "research",
+        "business_development",
+        "content",
+        "graphic_design",
+        "video_production",
+        "social_media",
+        "youtube",
+        "monetization",
+        "finance",
+        "meeting_room",
+        "quality_assurance",
+        "server_room",
+        "reception",
+        "employee_lounge",
+    }.issubset(room_keys)
+    assert len(snapshot["employees"]) >= 40
+    assert all(employee["agent_id"] for employee in snapshot["employees"])
+    assert all(employee["appearance"] for employee in snapshot["employees"])
+    assert all(employee["position"] for employee in snapshot["employees"])
+    assert len(snapshot["tiles"]) > 700
+    assert snapshot["capabilities"]["websocket"] is True
+    assert snapshot["capabilities"]["final_art_assets"] is False
+    assert any(room["employee_count"] > 0 for room in snapshot["rooms"])
+    assert snapshot["sequence"] >= 1
+
+
+def test_office_snapshot_is_tenant_scoped(client, business, other_user):
+    response = client.get(
+        f"/api/v1/businesses/{business['id']}/office", headers=other_user["headers"]
+    )
+    assert response.status_code == 404
+
+
+def test_office_employee_command_creates_real_task_and_event(
+    client, business, owner_headers
+):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    employee = next(item for item in snapshot["employees"] if item["role_key"] == "market_researcher")
+    response = client.post(
+        f"/api/v1/businesses/{business['id']}/office/employees/{employee['id']}/command",
+        headers=owner_headers,
+        json={
+            "title": "Validate the next market opportunity",
+            "instruction": "Research demand signals and return assumptions and sources.",
+            "task_type": "market_research",
+            "priority": "high",
+            "execute": False,
+        },
+    )
+    assert response.status_code == 201, response.text
+    command = response.json()
+    assert command["task_id"]
+    assert command["status"] == "pending"
+
+    task = client.get(f"/api/v1/tasks/{command['task_id']}", headers=owner_headers)
+    assert task.status_code == 200, task.text
+    task_data = task.json()
+    assert task_data["assigned_agent_id"] == employee["agent_id"]
+    assert task_data["input"]["source"] == "ai_business_city"
+
+    events = client.get(
+        f"/api/v1/businesses/{business['id']}/office/events",
+        headers=owner_headers,
+        params={"after_sequence": snapshot["sequence"]},
+    )
+    assert events.status_code == 200, events.text
+    event_types = {event["event_type"] for event in events.json()}
+    assert "agent.task.created" in event_types
+
+    refreshed = _snapshot(client, owner_headers, business["id"])
+    refreshed_employee = next(item for item in refreshed["employees"] if item["id"] == employee["id"])
+    assert refreshed_employee["state"]["state"] == "THINKING"
+    assert refreshed_employee["state"]["task_id"] == command["task_id"]
+    assert refreshed_employee["current_task"]["id"] == command["task_id"]
+
+
+def test_office_employee_move_persists_serializable_event(
+    client, business, owner_headers
+):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    employee = snapshot["employees"][0]
+    response = client.post(
+        f"/api/v1/businesses/{business['id']}/office/employees/{employee['id']}/move",
+        headers=owner_headers,
+        json={"target_x": 12.5, "target_y": 10.5, "reason": "owner_click"},
+    )
+    assert response.status_code == 200, response.text
+    movement = response.json()
+    assert movement["status"] == "requested"
+    assert movement["target"] == {"x": 12.5, "y": 10.5}
+
+    events = client.get(
+        f"/api/v1/businesses/{business['id']}/office/events",
+        headers=owner_headers,
+        params={"after_sequence": snapshot["sequence"]},
+    )
+    assert events.status_code == 200, events.text
+    movement_events = [
+        event
+        for event in events.json()
+        if event["event_type"] == "agent.movement.requested"
+        and event["payload"]["movement_id"] == movement["movement_id"]
+    ]
+    assert len(movement_events) == 1
+    payload = movement_events[0]["payload"]
+    assert payload["employee_id"] == employee["id"]
+    assert isinstance(payload["from"]["x"], (int, float))
+    assert isinstance(payload["from"]["y"], (int, float))
+    assert payload["to"] == {"x": 12.5, "y": 10.5}
+
+    refreshed = _snapshot(client, owner_headers, business["id"])
+    refreshed_employee = next(item for item in refreshed["employees"] if item["id"] == employee["id"])
+    assert refreshed_employee["position"]["target_x"] == 12.5
+    assert refreshed_employee["position"]["target_y"] == 10.5
+    assert refreshed_employee["position"]["is_moving"] is True
+
+
+def test_office_meeting_and_expansion_are_real_workflows(client, business, owner_headers):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    participants = [
+        employee["id"]
+        for employee in snapshot["employees"]
+        if employee["role_key"] in {"ceo", "coo"}
+    ]
+    meeting = client.post(
+        f"/api/v1/businesses/{business['id']}/office/meetings",
+        headers=owner_headers,
+        json={
+            "title": "Weekly operating review",
+            "agenda": "Review queued work, blockers and owner approvals.",
+            "participant_ids": participants,
+            "create_task": True,
+        },
+    )
+    assert meeting.status_code == 201, meeting.text
+    meeting_data = meeting.json()
+    assert meeting_data["status"] == "in_progress"
+    assert meeting_data["task_id"]
+    assert len(meeting_data["participants"]) == len(participants)
+
+    completed = client.post(
+        f"/api/v1/businesses/{business['id']}/office/meetings/{meeting_data['id']}/complete",
+        headers=owner_headers,
+        json={"summary": "Owner reviewed operations; queued work remains visible to the team."},
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "completed"
+
+    expansion = client.post(
+        f"/api/v1/businesses/{business['id']}/office/expand",
+        headers=owner_headers,
+        json={
+            "name": "Innovation Lab",
+            "zone_type": "studio",
+            "department_key": "business_development",
+            "color": "#5eead4",
+            "icon": "sparkles",
+        },
+    )
+    assert expansion.status_code == 201, expansion.text
+    expanded = expansion.json()
+    assert expanded["room"]["key"].startswith("innovation-lab")
+    assert len(expanded["snapshot"]["rooms"]) == 16
+    assert expanded["snapshot"]["building"]["height"] >= 32
+
+
+def test_office_websocket_authenticates_and_replays_events(client, business, owner_headers):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    token = owner_headers["Authorization"].split(" ", 1)[1]
+    url = (
+        f"/api/v1/office/ws?token={token}&business_id={business['id']}"
+        f"&last_sequence={snapshot['sequence']}"
+    )
+    with client.websocket_connect(url) as websocket:
+        message = websocket.receive_json()
+        assert message["type"] == "office.snapshot"
+        assert message["sequence"] >= snapshot["sequence"]
+        websocket.send_json({"type": "ping"})
+        pong = websocket.receive_json()
+        assert pong["type"] in {"pong", "office.heartbeat"}
+
+
+def test_office_websocket_rejects_missing_token(client, business):
+    url = f"/api/v1/office/ws?business_id={business['id']}"
+    with client.websocket_connect(url) as websocket:
+        message = websocket.receive_json()
+        assert message["type"] == "office.error"
+        assert message["code"] == "authentication_error"
+        try:
+            websocket.receive_json()
+        except WebSocketDisconnect:
+            pass

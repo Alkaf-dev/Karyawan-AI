@@ -1,0 +1,22 @@
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Backend: REST API, office WebSocket, health, API docs and generated media.
+	@backend path /api/* /media/* /health /docs /docs/* /redoc /openapi.json
+	handle @backend {
+		reverse_proxy api:8000
+	}
+
+	# Everything else: Next.js dashboard, /store, /order, /register.
+	handle {
+		reverse_proxy web:3000
+	}
+}

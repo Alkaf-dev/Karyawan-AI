@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import uuid
+
+from app.core.database import SessionLocal
+from app.workers.celery_app import celery_app
+
+
+@celery_app.task(name="karyawan.execute_task", bind=True, max_retries=2, default_retry_delay=30)
+def execute_task(self, task_id: str):
+    from app.services.task_executor import TaskExecutor
+
+    db = SessionLocal()
+    try:
+        task = TaskExecutor(db).execute(uuid.UUID(task_id))
+        return {"task_id": task_id, "status": task.status, "error": task.error}
+    except Exception as exc:
+        raise self.retry(exc=exc)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.run_workflow", bind=True, max_retries=1, default_retry_delay=60)
+def run_workflow(self, workflow_id: str, payload: dict | None = None):
+    from app.models.workflow import Workflow
+    from app.services.workflows import WorkflowService
+
+    db = SessionLocal()
+    try:
+        workflow = db.get(Workflow, uuid.UUID(workflow_id))
+        if not workflow:
+            return {"workflow_id": workflow_id, "status": "not_found"}
+        run = WorkflowService(db).run(workflow, trigger="queue", run_input=payload or {})
+        return {"workflow_run_id": str(run.id), "status": run.status}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.run_content_autopilot")
+def run_content_autopilot(run_id: str):
+    from app.models.workflow import WorkflowRun
+    from app.services.autopilot import AutopilotService
+
+    db = SessionLocal()
+    try:
+        run = db.get(WorkflowRun, uuid.UUID(run_id))
+        if not run:
+            return {"workflow_run_id": run_id, "status": "not_found"}
+        executed = AutopilotService(db).execute(run)
+        return {
+            "workflow_run_id": str(executed.id),
+            "status": executed.status,
+            "error": executed.error,
+        }
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.plan_autopilot_runs")
+def plan_autopilot_runs():
+    from app.services.autopilot import AutopilotService
+
+    db = SessionLocal()
+    try:
+        run_ids = AutopilotService(db).plan_daily_runs()
+        for run_id in run_ids:
+            run_content_autopilot.delay(run_id)
+        return {"planned": len(run_ids), "run_ids": run_ids}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.run_scheduled_publishing")
+def run_scheduled_publishing():
+    from app.services.social import SocialService
+
+    db = SessionLocal()
+    try:
+        results = SocialService(db).run_due_scheduled_jobs(limit=20)
+        return {"processed": len(results), "results": results}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.daily_operations_tick")
+def daily_operations_tick():
+    from app.services.autonomy import AutonomyService
+
+    db = SessionLocal()
+    try:
+        return AutonomyService(db).daily_operations_tick()
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.weekly_executive_reports")
+def weekly_executive_reports():
+    from app.services.autonomy import AutonomyService
+
+    db = SessionLocal()
+    try:
+        return AutonomyService(db).weekly_executive_reports()
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.process_scheduled_jobs")
+def process_scheduled_jobs():
+    from app.services.autonomy import AutonomyService
+
+    db = SessionLocal()
+    try:
+        return AutonomyService(db).process_due_scheduled_jobs()
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.billing_maintenance")
+def billing_maintenance():
+    from app.services.billing import BillingService
+    from app.services.payments import PaymentService
+
+    db = SessionLocal()
+    try:
+        expired_orders = PaymentService(db).expire_stale()
+        subscriptions = BillingService(db).expire_and_remind()
+        return {"expired_orders": expired_orders, **subscriptions}
+    finally:
+        db.close()

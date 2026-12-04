@@ -1,0 +1,130 @@
+# Single-VPS deployment: frontend + API + worker + beat + Postgres + Redis behind Caddy (HTTPS).
+# Everything is served from one domain:
+#   https://$DOMAIN/            -> Next.js dashboard, store and order pages
+#   https://$DOMAIN/api/...     -> FastAPI (also /health, /docs, /media)
+# Usage: bash deploy/vps/deploy.sh   (reads ./.env, see deploy/vps/env.example)
+
+name: karyawan-ai
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-karyawan}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-karyawan}
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+  CELERY_TASK_ALWAYS_EAGER: "false"
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+  APP_FRONTEND_URL: https://${DOMAIN}
+  APP_CORS_ORIGINS: https://${DOMAIN}
+  STORAGE_LOCAL_DIR: /app/data/media
+  YOUTUBE_REDIRECT_URI: https://${DOMAIN}/api/v1/integrations/youtube/callback
+  META_REDIRECT_URI: https://${DOMAIN}/api/v1/integrations/meta/callback
+  TIKTOK_REDIRECT_URI: https://${DOMAIN}/api/v1/integrations/tiktok/callback
+  X_REDIRECT_URI: https://${DOMAIN}/api/v1/integrations/x/callback
+  PINTEREST_REDIRECT_URI: https://${DOMAIN}/api/v1/integrations/pinterest/callback
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-karyawan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-karyawan}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-karyawan} -d ${POSTGRES_DB:-karyawan}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+    image: karyawan-ai-backend:latest
+    env_file: .env
+    environment: *backend-env
+    # --proxy-headers: trust Caddy's X-Forwarded-For so rate limiting sees real visitor IPs.
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
+    volumes:
+      - media_data:/app/data/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    image: karyawan-ai-backend:latest
+    pull_policy: never  # built by the api service (deploy.sh builds before starting)
+    env_file: .env
+    environment: *backend-env
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=2
+    volumes:
+      - media_data:/app/data/media
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    image: karyawan-ai-backend:latest
+    pull_policy: never
+    env_file: .env
+    environment: *backend-env
+    command: celery -A app.workers.celery_app.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: https://${DOMAIN}/api/v1
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  media_data:
+  caddy_data:
+  caddy_config:
