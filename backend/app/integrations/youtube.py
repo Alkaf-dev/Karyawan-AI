@@ -351,8 +351,13 @@ class YouTubeAdapter(OAuthPlatform):
 
     def add_to_playlist(self, access_token: str, playlist_id: str, video_id: str) -> str:
         """Add a video to a playlist once (no duplicates). Returns 'added' or 'already_there'."""
-        existing = self._api("GET", "playlistItems", access_token,
-                             params={"part": "contentDetails", "playlistId": playlist_id, "maxResults": 50})
+        try:
+            existing = self._api("GET", "playlistItems", access_token,
+                                 params={"part": "contentDetails", "playlistId": playlist_id, "maxResults": 50})
+        except ExternalServiceError as exc:
+            if "playlistNotFound" not in str(exc) and "404" not in str(exc):
+                raise
+            existing = {}  # a just-created playlist is not listable for a few seconds; it is empty anyway
         if any(i["contentDetails"]["videoId"] == video_id for i in existing.get("items") or []):
             return "already_there"
         self._api("POST", "playlistItems", access_token, params={"part": "snippet"},
