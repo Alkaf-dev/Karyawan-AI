@@ -22,28 +22,29 @@ export type FloorPlan = {
   width: number;
   height: number;
   rooms: PlacedRoom[];
-  /** A staircase rises from this floor to the one above. */
-  stairsUp: boolean;
-  /** The staircase from the floor below arrives through an opening in this floor. */
-  stairsDown: boolean;
-  /** Where the flight is (the same on every floor). */
-  stairs: Stairs;
+  /** The flight up to the floor above, if there is one. */
+  stairs: Stairs | null;
+  /** Where the floor is drawn: shifted back (z) so it sits behind the floor below. */
+  offsetZ: number;
 };
 
 /**
- * The staircase in the hall on the left (layout coordinates): a straight flight between x0..x1
- * from `foot` at the front (y1 side) of the lower floor, rising away from the camera toward y0,
- * to `top` behind it on the floor above, which has an opening over the flight. The steps face the
- * camera, so the flight reads as stairs. Replaces the old elevator.
+ * Floors are drawn split-level: each floor sits one storey up and directly behind the one below
+ * (its front edge on the lower floor's back edge), so every floor shows whole and the stairs join
+ * them in plain view. A floor's staircase stands in the back-left corner of its hall, rising away
+ * from the camera through the back wall onto the front-left corner of the floor above.
  */
 export type Stairs = {
   x0: number;
   x1: number;
+  /** The flight spans y0 (its top, the back edge) .. y1 (its foot) on the lower floor. */
   y0: number;
   y1: number;
-  /** Where a climber starts on the lower floor. */
+  /** Where a climber starts, on the lower floor. */
   foot: { x: number; y: number };
-  /** Where a climber steps off on the upper floor. */
+  /** Where the flight ends past the back edge, in the lower floor's coordinates. */
+  over: { x: number; y: number };
+  /** Where a climber steps off, on the upper floor (its front-left corner). */
   top: { x: number; y: number };
 };
 
@@ -51,15 +52,19 @@ export type Stairs = {
 const HALL = 5;
 const STAIR_RUN = 6;
 
-/** The flight sits at the front of the hall, its foot near the front edge of the smallest floor. */
-function stairsFor(floors: { height: number }[]): Stairs {
-  const front = Math.min(...floors.map((plan) => plan.height));
-  const y1 = Math.max(Math.floor(front - 1.6) + 0.4, STAIR_RUN + 2.4);
-  const y0 = y1 - STAIR_RUN;
-  const x0 = 0.8;
-  const x1 = 3.8;
+function stairsBetween(upper: { height: number }): Stairs {
+  const x0 = 1;
+  const x1 = 4;
   const x = (x0 + x1) / 2;
-  return { x0, x1, y0, y1, foot: { x, y: y1 + 0.5 }, top: { x, y: y0 - 0.6 } };
+  return {
+    x0,
+    x1,
+    y0: 0,
+    y1: STAIR_RUN,
+    foot: { x, y: STAIR_RUN + 0.5 },
+    over: { x, y: -0.6 },
+    top: { x, y: upper.height - 0.6 },
+  };
 }
 
 export type BuildingLayout = {
@@ -119,17 +124,22 @@ export function buildLayout(snapshot: OfficeSnapshot): BuildingLayout {
       width,
       height,
       rooms: placed,
-      stairsUp: level < byFloor.length - 1,
-      stairsDown: level > 0,
-      stairs: null as unknown as Stairs,
+      stairs: null,
+      offsetZ: 0,
     };
   });
-  const stairs = stairsFor(floors);
-  for (const plan of floors) {
-    plan.stairs = stairs;
-    // the floor reaches past the foot of the flight, so there is room to step on
-    plan.height = Math.max(plan.height, Math.ceil(stairs.foot.y + 1));
-  }
+  floors.forEach((plan, level) => {
+    const upper = floors[level + 1];
+    if (upper) {
+      plan.stairs = stairsBetween(upper);
+      // room to step onto the flight at its foot
+      plan.height = Math.max(plan.height, Math.ceil(plan.stairs.foot.y + 1));
+    }
+  });
+  floors.forEach((plan, level) => {
+    // each floor's front edge meets the back edge of the floor below
+    if (level > 0) plan.offsetZ = floors[level - 1].offsetZ - plan.height;
+  });
   return { floors, rooms };
 }
 
@@ -210,12 +220,11 @@ function gridFor(plan: FloorPlan) {
 }
 
 /** Tiles taken by the flight going up (on the lower floor) or the opening over it (upper floor). */
+/** Tiles under the flight up (its low first step, at the front, can be walked round). */
 function stairBlocked(plan: FloorPlan, x: number, y: number) {
   const stairs = plan.stairs;
-  if (x < Math.floor(stairs.x0) || x >= Math.ceil(stairs.x1)) return false;
-  if (plan.stairsDown && y >= Math.floor(stairs.y0) && y < Math.ceil(stairs.y1)) return true;
-  // the low first step, at the front, can be walked round at the foot
-  return plan.stairsUp && y >= Math.floor(stairs.y0) && y < Math.floor(stairs.y1);
+  if (!stairs || x < Math.floor(stairs.x0) || x >= Math.ceil(stairs.x1)) return false;
+  return y >= Math.floor(stairs.y0) && y < Math.floor(stairs.y1);
 }
 
 function canStep(grid: Grid, ax: number, ay: number, bx: number, by: number) {
@@ -302,7 +311,8 @@ export function planRoute(layout: BuildingLayout, from: FloorPoint, to: FloorPoi
   let at: { x: number; y: number } = from;
   for (let floor = from.floor; floor !== to.floor; floor += step) {
     // going up you leave from the foot of the flight; going down, from its top
-    const stairs = layout.floors[floor].stairs;
+    // the flight belongs to the lower of the two floors
+    const stairs = layout.floors[step > 0 ? floor : floor - 1].stairs!;
     const exit = step > 0 ? stairs.foot : stairs.top;
     legs.push({ floor, path: findFloorPath(layout.floors[floor], at, exit) });
     at = step > 0 ? stairs.top : stairs.foot;

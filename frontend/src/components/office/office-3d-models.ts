@@ -587,7 +587,16 @@ export function glassWall(batch: StaticBatch, x0: number, z0: number, x1: number
 }
 
 /** Solid outer wall with windows along a line. */
-export function outerWall(batch: StaticBatch, x0: number, z0: number, x1: number, z1: number, solid: Set<number> = new Set()) {
+export function outerWall(
+  batch: StaticBatch,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  solid: Set<number> = new Set(),
+  /** Segments left open (no wall at all), e.g. where a staircase passes through. */
+  open: Set<number> = new Set(),
+) {
   const horizontal = z0 === z1;
   const length = horizontal ? x1 - x0 : z1 - z0;
   const wall = mat(PALETTE.wall, { roughness: 0.9 });
@@ -598,6 +607,7 @@ export function outerWall(batch: StaticBatch, x0: number, z0: number, x1: number
     const cx = horizontal ? x0 + i + 0.5 : x0 - t / 2;
     const cz = horizontal ? z0 - t / 2 : z0 + i + 0.5;
     const ry = horizontal ? 0 : Math.PI / 2;
+    if (open.has(i)) continue;
     const window = i % 3 !== 0 && !solid.has(i);
     if (!window) {
       batch.box(1, WALL_HEIGHT, t, wall, cx, 0, cz, { ry });
@@ -609,21 +619,6 @@ export function outerWall(batch: StaticBatch, x0: number, z0: number, x1: number
     const off = horizontal ? { x: 0, z: 0.03 } : { x: 0.03, z: 0 };
     batch.box(0.96, WALL_HEIGHT - 1.1, 0.02, pane, cx + off.x, 0.79, cz + off.z, { ry, shadow: false });
   }
-}
-
-/** Rails along a run from (x0, z0) to (x1, z1): posts, a top rail and glass between them. */
-function railing(batch: StaticBatch, x0: number, z0: number, x1: number, z1: number, metal: THREE.Material, glass: THREE.Material) {
-  const length = Math.hypot(x1 - x0, z1 - z0);
-  const ry = Math.atan2(x1 - x0, z1 - z0);
-  const cx = (x0 + x1) / 2;
-  const cz = (z0 + z1) / 2;
-  const posts = Math.max(1, Math.round(length / 0.8));
-  for (let i = 0; i <= posts; i += 1) {
-    const f = i / posts;
-    batch.box(0.045, 0.9, 0.045, metal, x0 + (x1 - x0) * f, 0, z0 + (z1 - z0) * f);
-  }
-  batch.box(0.07, 0.05, length + 0.04, metal, cx, 0.9, cz, { ry });
-  batch.box(0.02, 0.72, length, glass, cx, 0.12, cz, { ry, shadow: false });
 }
 
 /**
@@ -678,20 +673,6 @@ export function staircase(batch: StaticBatch, x0: number, x1: number, zLow: numb
   }
   batch.add(new THREE.BoxGeometry(0.06, 0.05, length + 0.1), metal, x1 + 0.04, rise / 2 + 0.92, zMid + d * 0.1, { rx: -d * slope });
   batch.add(new THREE.BoxGeometry(0.02, 0.7, length), glass, x1 + 0.04, rise / 2 + 0.5, zMid + d * 0.1, { rx: -d * slope, shadow: false });
-}
-
-/**
- * Rails round the opening an upper floor has over the stairs (x0..x1, z0..z1), on every side but
- * the outer wall (-x) and `open`, the edge people step off at.
- */
-export function stairwellRail(batch: StaticBatch, x0: number, x1: number, z0: number, z1: number, open: "z0" | "z1") {
-  const metal = mat(0x4b5563, { roughness: 0.35, metalness: 0.6 });
-  const glass = mat(0xbfe2f2, { roughness: 0.05, emissive: 0x9fd2ea, transparent: 0.75 });
-  const closed = open === "z0" ? z1 + 0.05 : z0 - 0.05;
-  railing(batch, 0.05, closed, x1 + 0.08, closed, metal, glass);
-  railing(batch, x1 + 0.08, z0 - 0.05, x1 + 0.08, z1 + 0.05, metal, glass);
-  // a lip round the closed edge of the opening
-  batch.box(x1 - x0 + 0.1, 0.03, 0.08, mat(0xb8b4ac), (x0 + x1) / 2, 0, closed, { shadow: false });
 }
 
 // ---------------------------------------------------------------- people

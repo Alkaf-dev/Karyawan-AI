@@ -18,7 +18,6 @@ import {
   parseColor,
   roomObject,
   staircase,
-  stairwellRail,
   tileTexture,
   woodTexture,
   workstation,
@@ -191,21 +190,6 @@ type ReportVisit = {
 const REPORT_STAY_MS = 8_000;
 const REPORT_WINDOW_MS = 90_000;
 
-/** A rectangle minus an opening cut into it (or the whole rectangle), as up to four rectangles. */
-function cutOut(x0: number, y0: number, x1: number, y1: number, hole: { x0: number; x1: number; y0: number; y1: number } | null) {
-  if (!hole) return [{ x0, y0, x1, y1 }];
-  const hx0 = Math.max(x0, hole.x0);
-  const hx1 = Math.min(x1, hole.x1);
-  const hy0 = Math.max(y0, hole.y0);
-  const hy1 = Math.min(y1, hole.y1);
-  return [
-    { x0, y0, x1, y1: hy0 },
-    { x0, y0: hy1, x1, y1 },
-    { x0, y0: hy0, x1: hx0, y1: hy1 },
-    { x0: hx1, y0: hy0, x1, y1: hy1 },
-  ].filter((piece) => piece.x1 - piece.x0 > 0.001 && piece.y1 - piece.y0 > 0.001);
-}
-
 /**
  * "stack": every floor at once, lifted apart like a cut-away building; "detail": one whole floor;
  * "room": the camera close on one room, stepping room to room like a life-sim.
@@ -310,23 +294,12 @@ function createEngine(
   /** Current vertical distance between floors; eases towards desiredGap when the mode changes. */
   let gap = FLOOR_GAP;
   let desiredGap = FLOOR_GAP;
-  let stackGap = FLOOR_GAP;
-  /**
-   * Floor surfaces (slab, corridor, room floors) of each floor that has a floor below. In the
-   * building view the floors sit at their real height and these turn see-through, so the floor
-   * below and the stairs between them show; desks, walls and people stay solid.
-   */
-  const seeThrough: THREE.MeshStandardMaterial[][] = [];
   let desiredZoom: number | null = null;
   const sunOffset = new THREE.Vector3(-14, 26, 10);
 
   const floorY = (level: number) => level * gap;
-
-  // glass lift shafts linking the floors in the stacked view
-  const shaftGroup = new THREE.Group();
-  scene.add(shaftGroup);
-  const shaftMaterial = new THREE.MeshStandardMaterial({ color: 0xa9c4dc, transparent: true, opacity: 0.22, roughness: 0.1, depthWrite: false });
-  const shaftFrameMaterial = mat(0x8d969e, { roughness: 0.3, metalness: 0.6 });
+  /** Floors are split-level: each one sits behind the floor below (see office-floors). */
+  const floorZ = (level: number) => layout?.floors[level]?.offsetZ ?? 0;
 
   // ---------------------------------------------------------------- camera
 
@@ -351,15 +324,16 @@ function createEngine(
     sun.target.position.copy(target);
   };
 
-  const floorCorners = (level: number, floorGap: number) => {
+  const floorCorners = (level: number) => {
     const plan = layout!.floors[level];
-    const y = level * floorGap;
+    const y = level * FLOOR_GAP;
+    const z0 = plan.offsetZ;
     return [
       [0, 0],
       [plan.width, 0],
       [0, plan.height],
       [plan.width, plan.height],
-    ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z), new THREE.Vector3(x, y + 2.3, z)]);
+    ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z0 + z), new THREE.Vector3(x, y + 2.3, z0 + z)]);
   };
 
   /** Zoom that fits `points` around `center`, measured with the camera at zoom 1. */
@@ -395,17 +369,18 @@ function createEngine(
     const focused = mode === "room" && focusRoomId ? layout.rooms.get(focusRoomId) : undefined;
     if (focused) {
       const y = focused.floor * FLOOR_GAP;
+      const z0 = floorZ(focused.floor);
       const points = [
         [focused.x, focused.y],
         [focused.x + focused.width, focused.y],
         [focused.x, focused.y + focused.height],
         [focused.x + focused.width, focused.y + focused.height],
-      ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z), new THREE.Vector3(x, y + 1.6, z)]);
+      ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z0 + z), new THREE.Vector3(x, y + 1.6, z0 + z)]);
       const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
       center.y = y;
       // a little tighter than a full fit: the room fills the view, its neighbours peek in at the edges
       const zoom = measureZoom(points, center) * 0.9;
-      const single = floorCorners(focused.floor, FLOOR_GAP);
+      const single = floorCorners(focused.floor);
       detailZoom = measureZoom(single, new THREE.Box3().setFromPoints(single).getCenter(new THREE.Vector3()));
       baseZoom = zoom;
       desiredTarget.copy(center);
@@ -419,12 +394,11 @@ function createEngine(
       return;
     }
     const levels = mode === "stack" ? layout.floors.map((_, level) => level) : [activeFloor];
-    const floorGap = mode === "stack" ? stackGap : FLOOR_GAP;
-    const points = levels.flatMap((level) => floorCorners(level, floorGap));
+    const points = levels.flatMap((level) => floorCorners(level));
     const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
-    if (mode !== "stack") center.y = activeFloor * floorGap;
+    if (mode !== "stack") center.y = activeFloor * FLOOR_GAP;
     const zoom = measureZoom(points, center);
-    const single = floorCorners(activeFloor, floorGap);
+    const single = floorCorners(activeFloor);
     detailZoom = mode !== "stack" ? zoom : measureZoom(single, new THREE.Box3().setFromPoints(single).getCenter(new THREE.Vector3()));
     baseZoom = zoom;
     desiredTarget.copy(center);
@@ -440,8 +414,6 @@ function createEngine(
   // ---------------------------------------------------------------- scene building
 
   const clearFloors = () => {
-    for (const list of seeThrough) for (const material of list ?? []) material.dispose();
-    seeThrough.length = 0;
     for (const group of floorGroups) {
       // people live in their own groups and survive a rebuild
       for (const peopleGroup of peopleGroups) if (peopleGroup?.parent === group) group.remove(peopleGroup);
@@ -456,10 +428,6 @@ function createEngine(
     roomLabels.length = 0;
     for (const tag of floorTags) tag.el.remove();
     floorTags.length = 0;
-    for (const shaft of [...shaftGroup.children]) {
-      shaftGroup.remove(shaft);
-      shaft.traverse((object) => (object as THREE.Mesh).geometry?.dispose());
-    }
     screens = [];
     leds = [];
   };
@@ -473,7 +441,7 @@ function createEngine(
 
     layout.floors.forEach((plan, level) => {
       const group = new THREE.Group();
-      group.position.y = floorY(level);
+      group.position.set(0, floorY(level), plan.offsetZ);
       scene.add(group);
       floorGroups[level] = group;
       if (!peopleGroups[level]) {
@@ -481,33 +449,26 @@ function createEngine(
       }
       group.add(peopleGroups[level]);
 
-      // slab + corridor floor, with an opening over the stairs on a floor they arrive at
+      // slab + corridor floor
       const stairs = plan.stairs;
-      const opening = plan.stairsDown ? { x0: stairs.x0 - 0.1, x1: stairs.x1 + 0.1, y0: stairs.y0, y1: stairs.y1 + 0.1 } : null;
-      const slabMaterial = new THREE.MeshStandardMaterial({ color: 0xe4e2dd, roughness: 0.8 });
-      const surfaces: THREE.MeshStandardMaterial[] = [slabMaterial];
-      seeThrough[level] = plan.stairsDown ? surfaces : [];
-      for (const piece of cutOut(-0.3, -0.3, plan.width + 0.3, plan.height + 0.3, opening)) {
-        const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.x1 - piece.x0, 0.3, piece.y1 - piece.y0), slabMaterial);
-        slab.position.set((piece.x0 + piece.x1) / 2, -0.15, (piece.y0 + piece.y1) / 2);
-        slab.receiveShadow = true;
-        group.add(slab);
-      }
-      const corridorMaterial = new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.32, metalness: 0.02 });
-      surfaces.push(corridorMaterial);
-      for (const piece of cutOut(0, 0, plan.width, plan.height, opening)) {
-        const geometry = new THREE.PlaneGeometry(piece.x1 - piece.x0, piece.y1 - piece.y0);
-        // one tile per unit, continuous across the pieces
-        const uv = geometry.attributes.uv;
-        for (let i = 0; i < uv.count; i += 1) {
-          uv.setXY(i, piece.x0 + uv.getX(i) * (piece.x1 - piece.x0), piece.y0 + uv.getY(i) * (piece.y1 - piece.y0));
-        }
-        const corridor = new THREE.Mesh(geometry, corridorMaterial);
-        corridor.rotation.x = -Math.PI / 2;
-        corridor.position.set((piece.x0 + piece.x1) / 2, 0.002, (piece.y0 + piece.y1) / 2);
-        corridor.receiveShadow = true;
-        group.add(corridor);
-      }
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(plan.width + 0.6, 0.3, plan.height + 0.6),
+        new THREE.MeshStandardMaterial({ color: 0xe4e2dd, roughness: 0.8 }),
+      );
+      slab.position.set(plan.width / 2, -0.15, plan.height / 2);
+      slab.receiveShadow = true;
+      group.add(slab);
+      const corridorTexture = tileTexture().clone();
+      corridorTexture.repeat.set(plan.width, plan.height);
+      corridorTexture.needsUpdate = true;
+      const corridor = new THREE.Mesh(
+        new THREE.PlaneGeometry(plan.width, plan.height),
+        new THREE.MeshStandardMaterial({ map: corridorTexture, roughness: 0.32, metalness: 0.02 }),
+      );
+      corridor.rotation.x = -Math.PI / 2;
+      corridor.position.set(plan.width / 2, 0.002, plan.height / 2);
+      corridor.receiveShadow = true;
+      group.add(corridor);
 
       const batch = new StaticBatch();
       const ledPositions: THREE.Vector3[] = [];
@@ -531,7 +492,6 @@ function createEngine(
           texture.needsUpdate = true;
           material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.95 });
         }
-        surfaces.push(material);
         const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(placed.width, placed.height), material);
         roomFloor.rotation.x = -Math.PI / 2;
         roomFloor.position.set(placed.x + placed.width / 2, 0.006, placed.y + placed.height / 2);
@@ -594,12 +554,13 @@ function createEngine(
         seats.set(station.id, { floor: level, x: point.x + 0.5, y: point.y + 0.08 });
       }
 
-      // outer walls on the two back sides; the stairs in the hall on the left
-      outerWall(batch, 0, 0, plan.width, 0, new Set([1, 2]));
+      // outer walls on the two back sides; the stairs in the back-left corner rise away from the
+      // camera (foot at y1, top at y0) through a gap in the back wall onto the floor above
+      const stairGap = new Set<number>();
+      if (stairs) for (let i = Math.floor(stairs.x0); i < Math.ceil(stairs.x1); i += 1) stairGap.add(i);
+      outerWall(batch, 0, 0, plan.width, 0, new Set([1, 2]), stairGap);
       outerWall(batch, 0, 0, 0, plan.height);
-      // the flight rises away from the camera (foot at y1, top at y0); the opening is left open there
-      if (plan.stairsUp) staircase(batch, stairs.x0, stairs.x1, stairs.y1, stairs.y0, FLOOR_GAP);
-      if (plan.stairsDown) stairwellRail(batch, stairs.x0, stairs.x1, stairs.y0, stairs.y1, "z0");
+      if (stairs) staircase(batch, stairs.x0, stairs.x1, stairs.y1, stairs.y0, FLOOR_GAP);
       batch.build(group);
 
       // floor name tag at the left corner, shown in the stacked view
@@ -614,33 +575,7 @@ function createEngine(
         setMode("detail");
       });
       overlay.appendChild(tag);
-      // the floors stack close, so their tags take different corners on the left side: the top
-      // floor at the back, the floors below at the front
-      const top = level === layout!.floors.length - 1;
-      floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, top ? 1.2 : plan.height - 0.6) });
-
-      // stacked view: a glass stairwell from the top of the flight below up to this floor's opening
-      if (plan.stairsDown) {
-        const shaft = new THREE.Group();
-        shaft.userData.level = level;
-        const width = stairs.x1 - stairs.x0;
-        const depth = stairs.y1 - stairs.y0;
-        const glass = new THREE.Mesh(new THREE.BoxGeometry(width, 1, depth), shaftMaterial);
-        glass.position.set(stairs.x0 + width / 2, 0.5, stairs.y0 + depth / 2);
-        shaft.add(glass);
-        for (const [x, z] of [
-          [stairs.x0, stairs.y0],
-          [stairs.x1, stairs.y0],
-          [stairs.x0, stairs.y1],
-          [stairs.x1, stairs.y1],
-        ]) {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1, 0.05), shaftFrameMaterial);
-          post.position.set(x, 0.5, z);
-          shaft.add(post);
-        }
-        shaft.visible = false;
-        shaftGroup.add(shaft);
-      }
+      floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, plan.height / 2) });
 
       // glowing screens as one instanced mesh per floor
       const screenMesh = new THREE.InstancedMesh(
@@ -679,7 +614,8 @@ function createEngine(
     });
 
     // shadow camera covers the largest floor
-    const span = Math.max(...layout.floors.map((plan) => Math.max(plan.width, plan.height))) * 0.85 + 4;
+    const depth = layout.floors.reduce((sum, plan) => sum + plan.height, 0);
+    const span = Math.max(depth, ...layout.floors.map((plan) => plan.width)) * 0.85 + 4;
     sun.shadow.camera.left = -span;
     sun.shadow.camera.right = span;
     sun.shadow.camera.top = span;
@@ -687,45 +623,23 @@ function createEngine(
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 120;
     sun.shadow.camera.updateProjectionMatrix();
-    // the building view keeps the floors at their real height: the stairs join them directly
-    stackGap = FLOOR_GAP;
-    desiredGap = mode === "stack" ? stackGap : FLOOR_GAP;
+    desiredGap = FLOOR_GAP;
     applyGap();
     applyFloorVisibility();
     updateRoomOutline();
   };
 
   const applyFloorVisibility = () => {
-    const xray = mode === "stack";
-    for (const list of seeThrough) {
-      for (const material of list ?? []) {
-        if (material.transparent === xray) continue;
-        material.transparent = xray;
-        material.opacity = xray ? 0.5 : 1;
-        material.depthWrite = !xray;
-        material.needsUpdate = true;
-      }
-    }
     floorGroups.forEach((group, level) => {
       group.visible = mode === "stack" || level <= activeFloor;
     });
-    shaftGroup.visible = mode === "stack";
   };
 
-  /** Move floors (and lift shafts) to the current gap. */
+  /** Move floors to the current gap. */
   const applyGap = () => {
     floorGroups.forEach((group, level) => {
       group.position.y = floorY(level);
     });
-    for (const shaft of shaftGroup.children) {
-      const level = shaft.userData.level as number;
-      // from the top of the flight below (which rises FLOOR_GAP) to the underside of this floor
-      const bottom = floorY(level - 1) + FLOOR_GAP;
-      const height = floorY(level) - 0.3 - bottom;
-      shaft.visible = height > 0.5;
-      shaft.position.y = bottom;
-      shaft.scale.y = Math.max(height, 0.01);
-    }
   };
 
   const updateRoomOutline = () => {
@@ -1127,12 +1041,12 @@ function createEngine(
   const stepClimb = (view: PersonView, dt: number) => {
     const climb = view.climb!;
     const up = climb.to > climb.from;
-    const stairs = layout!.floors[Math.min(climb.from, climb.to)].stairs;
-    const length = Math.abs(stairs.foot.y - stairs.top.y);
+    const stairs = layout!.floors[Math.min(climb.from, climb.to)].stairs!;
+    const length = Math.abs(stairs.foot.y - stairs.over.y);
     climb.t = Math.min(1, climb.t + (CLIMB_SPEED * dt) / length);
     const along = up ? climb.t : 1 - climb.t;
     // the flight rises from the foot (front, y1) toward the top (back, y0)
-    const y = stairs.foot.y + (stairs.top.y - stairs.foot.y) * along;
+    const y = stairs.foot.y + (stairs.over.y - stairs.foot.y) * along;
     const onSteps = Math.min(1, Math.max(0, (stairs.y1 - y) / (stairs.y1 - stairs.y0)));
     view.pos = { x: stairs.foot.x, y };
     view.rise = onSteps * FLOOR_GAP;
@@ -1235,18 +1149,15 @@ function createEngine(
     };
     const shown = (floor: number) => mode === "stack" || floor === activeFloor;
     const at = new THREE.Vector3();
-    // in the building view the floors sit close; a covered floor's room names would clash with
-    // the names on the floor above, so only the top floor names its rooms there
-    const topFloor = (layout?.floors.length ?? 1) - 1;
     for (const label of roomLabels) {
-      const visible = shown(label.floor) && (mode !== "stack" || label.floor === topFloor);
-      const p = toScreen(at.copy(label.world).setY(label.world.y + floorY(label.floor)));
+      const visible = shown(label.floor);
+      const p = toScreen(at.copy(label.world).setY(label.world.y + floorY(label.floor)).setZ(label.world.z + floorZ(label.floor)));
       label.el.style.display = visible && p.inside ? "flex" : "none";
       if (visible) label.el.style.transform = `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)`;
     }
     for (const tag of floorTags) {
       const visible = mode === "stack";
-      const p = toScreen(at.copy(tag.world).setY(floorY(tag.floor)));
+      const p = toScreen(at.copy(tag.world).setY(floorY(tag.floor)).setZ(tag.world.z + floorZ(tag.floor)));
       tag.el.style.display = visible && p.inside ? "block" : "none";
       if (visible) tag.el.style.transform = `translate(-100%, -50%) translate(${p.x}px, ${p.y}px)`;
     }
@@ -1256,7 +1167,7 @@ function createEngine(
     for (const view of people.values()) {
       const onFloor = shown(view.floor) && view.rig.root.visible;
       const seated = isSeated(view);
-      head.set(view.pos.x, floorY(view.floor) + view.rise + (seated ? 1.42 : 1.55), view.pos.y);
+      head.set(view.pos.x, floorY(view.floor) + view.rise + (seated ? 1.42 : 1.55), floorZ(view.floor) + view.pos.y);
       const p = toScreen(head);
       const focus = view.id === selectedEmployee || view.id === hovered;
       // zoomed in, everyone wears a "name · activity" bubble, like a life-sim game; in the room view
@@ -1318,8 +1229,9 @@ function createEngine(
       const plan = layout.floors[level];
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY(level));
       if (!raycaster.ray.intersectPlane(plane, hit)) continue;
-      if (hit.x < 0 || hit.z < 0 || hit.x > plan.width || hit.z > plan.height) continue;
-      return toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(hit.z));
+      const z = hit.z - plan.offsetZ;
+      if (hit.x < 0 || z < 0 || hit.x > plan.width || z > plan.height) continue;
+      return toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(z));
     }
     return null;
   };
@@ -1406,8 +1318,9 @@ function createEngine(
       const plan = layout.floors[level];
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY(level));
       if (!raycaster.ray.intersectPlane(plane, hit)) continue;
-      if (hit.x < 0 || hit.z < 0 || hit.x > plan.width || hit.z > plan.height) continue;
-      const original = toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(hit.z));
+      const z = hit.z - plan.offsetZ;
+      if (hit.x < 0 || z < 0 || hit.x > plan.width || z > plan.height) continue;
+      const original = toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(z));
       if (original) {
         callbacks.current.onFloorClick(original.x, original.y);
         return;
@@ -1497,32 +1410,8 @@ function createEngine(
     updateOverlay();
   };
 
-  /**
-   * With floors pulled apart, one shadow map cannot serve them all (the upper slab would shade the
-   * floor below), so each floor is drawn in its own pass with the sun centred on it.
-   */
   const renderScene = () => {
-    const levels = floorGroups.map((group, level) => (group.visible ? level : -1)).filter((level) => level >= 0);
-    if (!layout || gap <= FLOOR_GAP + 0.3 || levels.length < 2) {
-      renderer.render(scene, camera);
-      return;
-    }
-    renderer.autoClear = false;
-    renderer.clear();
-    const shaftsShown = shaftGroup.visible;
-    levels.forEach((level, index) => {
-      floorGroups.forEach((group, other) => {
-        group.visible = other === level;
-      });
-      shaftGroup.visible = shaftsShown && index === 0;
-      const plan = layout!.floors[level];
-      sun.target.position.set(plan.width / 2, floorY(level), plan.height / 2);
-      sun.position.copy(sun.target.position).add(sunOffset);
-      renderer.render(scene, camera);
-    });
-    for (const level of levels) floorGroups[level].visible = true;
-    shaftGroup.visible = shaftsShown;
-    renderer.autoClear = true;
+    renderer.render(scene, camera);
   };
 
   // ---------------------------------------------------------------- rooms
@@ -1621,7 +1510,7 @@ function createEngine(
       next = "detail";
     }
     mode = next;
-    desiredGap = mode === "stack" ? stackGap : FLOOR_GAP;
+    desiredGap = FLOOR_GAP;
     applyFloorVisibility();
     fitView(false);
     notify();
@@ -1710,7 +1599,6 @@ function createEngine(
       placed.clear();
       for (const label of roomLabels) label.el.remove();
       for (const tag of floorTags) tag.el.remove();
-      shaftMaterial.dispose();
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         mesh.geometry?.dispose?.();
