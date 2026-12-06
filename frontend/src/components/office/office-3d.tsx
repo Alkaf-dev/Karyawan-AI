@@ -311,6 +311,12 @@ function createEngine(
   let gap = FLOOR_GAP;
   let desiredGap = FLOOR_GAP;
   let stackGap = FLOOR_GAP;
+  /**
+   * Floor surfaces (slab, corridor, room floors) of each floor that has a floor below. In the
+   * building view the floors sit at their real height and these turn see-through, so the floor
+   * below and the stairs between them show; desks, walls and people stay solid.
+   */
+  const seeThrough: THREE.MeshStandardMaterial[][] = [];
   let desiredZoom: number | null = null;
   const sunOffset = new THREE.Vector3(-14, 26, 10);
 
@@ -431,21 +437,11 @@ function createEngine(
     }
   };
 
-  /**
-   * Distance between floors in the stacked view, chosen so an upper floor's front corner sits above
-   * the lower floor's back wall on screen: the floors never overlap, whatever their size.
-   */
-  const computeStackGap = (plans: BuildingLayout["floors"]) => {
-    const dir = offset.clone().normalize();
-    const slope = dir.y / Math.hypot(dir.x, dir.z) / Math.SQRT2;
-    let needed = FLOOR_GAP;
-    for (const plan of plans.slice(1)) needed = Math.max(needed, 2.3 + (plan.width + plan.height) * slope + 3);
-    return needed;
-  };
-
   // ---------------------------------------------------------------- scene building
 
   const clearFloors = () => {
+    for (const list of seeThrough) for (const material of list ?? []) material.dispose();
+    seeThrough.length = 0;
     for (const group of floorGroups) {
       // people live in their own groups and survive a rebuild
       for (const peopleGroup of peopleGroups) if (peopleGroup?.parent === group) group.remove(peopleGroup);
@@ -488,7 +484,9 @@ function createEngine(
       // slab + corridor floor, with an opening over the stairs on a floor they arrive at
       const stairs = plan.stairs;
       const opening = plan.stairsDown ? { x0: stairs.x0 - 0.1, x1: stairs.x1 + 0.1, y0: stairs.y0, y1: stairs.y1 + 0.1 } : null;
-      const slabMaterial = mat(0xe4e2dd, { roughness: 0.8 });
+      const slabMaterial = new THREE.MeshStandardMaterial({ color: 0xe4e2dd, roughness: 0.8 });
+      const surfaces: THREE.MeshStandardMaterial[] = [slabMaterial];
+      seeThrough[level] = plan.stairsDown ? surfaces : [];
       for (const piece of cutOut(-0.3, -0.3, plan.width + 0.3, plan.height + 0.3, opening)) {
         const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.x1 - piece.x0, 0.3, piece.y1 - piece.y0), slabMaterial);
         slab.position.set((piece.x0 + piece.x1) / 2, -0.15, (piece.y0 + piece.y1) / 2);
@@ -496,6 +494,7 @@ function createEngine(
         group.add(slab);
       }
       const corridorMaterial = new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.32, metalness: 0.02 });
+      surfaces.push(corridorMaterial);
       for (const piece of cutOut(0, 0, plan.width, plan.height, opening)) {
         const geometry = new THREE.PlaneGeometry(piece.x1 - piece.x0, piece.y1 - piece.y0);
         // one tile per unit, continuous across the pieces
@@ -532,6 +531,7 @@ function createEngine(
           texture.needsUpdate = true;
           material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.95 });
         }
+        surfaces.push(material);
         const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(placed.width, placed.height), material);
         roomFloor.rotation.x = -Math.PI / 2;
         roomFloor.position.set(placed.x + placed.width / 2, 0.006, placed.y + placed.height / 2);
@@ -614,7 +614,10 @@ function createEngine(
         setMode("detail");
       });
       overlay.appendChild(tag);
-      floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, plan.height + 0.6) });
+      // the floors stack close, so their tags take different corners on the left side: the top
+      // floor at the back, the floors below at the front
+      const top = level === layout!.floors.length - 1;
+      floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, top ? 1.2 : plan.height - 0.6) });
 
       // stacked view: a glass stairwell from the top of the flight below up to this floor's opening
       if (plan.stairsDown) {
@@ -684,7 +687,8 @@ function createEngine(
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 120;
     sun.shadow.camera.updateProjectionMatrix();
-    stackGap = computeStackGap(layout.floors);
+    // the building view keeps the floors at their real height: the stairs join them directly
+    stackGap = FLOOR_GAP;
     desiredGap = mode === "stack" ? stackGap : FLOOR_GAP;
     applyGap();
     applyFloorVisibility();
@@ -692,6 +696,16 @@ function createEngine(
   };
 
   const applyFloorVisibility = () => {
+    const xray = mode === "stack";
+    for (const list of seeThrough) {
+      for (const material of list ?? []) {
+        if (material.transparent === xray) continue;
+        material.transparent = xray;
+        material.opacity = xray ? 0.5 : 1;
+        material.depthWrite = !xray;
+        material.needsUpdate = true;
+      }
+    }
     floorGroups.forEach((group, level) => {
       group.visible = mode === "stack" || level <= activeFloor;
     });
@@ -1221,8 +1235,11 @@ function createEngine(
     };
     const shown = (floor: number) => mode === "stack" || floor === activeFloor;
     const at = new THREE.Vector3();
+    // in the building view the floors sit close; a covered floor's room names would clash with
+    // the names on the floor above, so only the top floor names its rooms there
+    const topFloor = (layout?.floors.length ?? 1) - 1;
     for (const label of roomLabels) {
-      const visible = shown(label.floor);
+      const visible = shown(label.floor) && (mode !== "stack" || label.floor === topFloor);
       const p = toScreen(at.copy(label.world).setY(label.world.y + floorY(label.floor)));
       label.el.style.display = visible && p.inside ? "flex" : "none";
       if (visible) label.el.style.transform = `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)`;
