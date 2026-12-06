@@ -168,3 +168,38 @@ def test_render_story_video_generates_scenes_once_and_reuses_them(client, owner_
         assert again.meta["new_images"] == 0 and len(rendered[1]) == 3
     finally:
         db.close()
+
+
+def test_generate_seo_appends_real_chapters(client, owner_headers, business, monkeypatch):
+    business_id = uuid.UUID(business["id"])
+    prompts: list[str] = []
+
+    def fake_llm(self, **kwargs):
+        prompts.append(kwargs["prompt"])
+
+        class Result:
+            @staticmethod
+            def try_json():
+                return {"titles": ["Judul"], "description": "Ringkasan video.", "tags": ["sejarah"],
+                        "hashtags": ["sejarah indonesia"]}
+
+        return Result(), None
+
+    monkeypatch.setattr(ContentFactory, "_run_llm", fake_llm)
+    db = SessionLocal()
+    try:
+        project = ContentProject(business_id=business_id, title="Majapahit", status="script_ready")
+        db.add(project)
+        db.flush()
+        db.add(ContentScript(project_id=project.id, business_id=business_id, hook="Hook pembuka.", body=BODY, cta="CTA."))
+        db.add(ContentAsset(project_id=project.id, business_id=business_id, asset_type="audio", name="n",
+                            storage_url="/media/audio/x.mp3", mime_type="audio/mpeg", meta={"duration_seconds": 120}))
+        db.commit()
+        data = ContentFactory(db).generate_seo(db.get(factory_module.Business, business_id), project)
+        assert "Hutan Tarik" in prompts[0] and "VISUAL" not in prompts[0]
+        assert [c["timestamp"] for c in data["chapters"]][0] == "00:00"
+        assert [c["title"] for c in data["chapters"]] == ["Pembuka", "Hutan Tarik", "Pemberontakan"]
+        assert data["youtube_description"].startswith("Ringkasan video.\n\n00:00 Pembuka")
+        assert data["youtube_description"].endswith("#sejarahindonesia")
+    finally:
+        db.close()

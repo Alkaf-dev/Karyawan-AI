@@ -322,24 +322,72 @@ class ContentFactory:
         return script
 
     # -------------------------------------------------------------------- seo
+    def video_chapters(self, project: ContentProject) -> list[dict[str, str]]:
+        """Real chapter marks from the script sections and the narration length (empty if unknown)."""
+        script = self.db.scalar(
+            select(ContentScript).where(ContentScript.project_id == project.id).order_by(ContentScript.version.desc())
+        )
+        audio = self.db.scalar(
+            select(ContentAsset)
+            .where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "audio")
+            .order_by(ContentAsset.created_at.desc())
+        )
+        if not script or not audio:
+            return []
+        duration = float((audio.meta or {}).get("duration_seconds") or 0)
+        if not duration:
+            path = _local_path_from_url(get_storage(), audio.storage_url)
+            duration = (probe_duration_seconds(path) if path.exists() else None) or 0
+        sections = script_sections(script.hook, script.body, script.cta)
+        if not duration or len(sections) < 3:
+            return []
+        timings = allocate_scene_seconds(sections, duration, [1] * len(sections))
+        chapters, cursor = [], 0.0
+        for section, (seconds,) in zip(sections, timings):
+            if not chapters or seconds >= 10:  # YouTube needs chapters of at least 10 seconds
+                title = re.sub(r"^\d+[.)]\s*", "", section["title"] or "Pembuka")
+                chapters.append({"timestamp": f"{int(cursor // 60):02d}:{int(cursor % 60):02d}", "title": title})
+            cursor += seconds
+        return chapters if len(chapters) >= 3 else []
+
     def generate_seo(self, business: Business, project: ContentProject, keyword_notes: str = "") -> dict:
+        script = self.db.scalar(
+            select(ContentScript).where(ContentScript.project_id == project.id).order_by(ContentScript.version.desc())
+        )
+        outline = ""
+        if script:
+            sections = script_sections(script.hook, script.body, script.cta)
+            outline = "\n".join(f"- {s['title'] or 'Pembuka'}: {s['narration'][:220]}" for s in sections)
         prompt = (
-            f"Create SEO metadata for: {project.title}. Platform(s): {project.platforms}. "
+            f"Create YouTube SEO metadata for the video: {project.title}. Platform(s): {project.platforms}. "
             f"Audience: {project.target_audience or 'general'}. Keyword notes: {keyword_notes or 'none'}.\n"
-            "Return JSON: {\"titles\": [5 options], \"description\": \"with chapters\", \"tags\": [15], "
-            "\"chapters\": [{\"timestamp\": \"00:00\", \"title\": \"...\"}], \"thumbnail_text\": [3 options]}. "
-            "No misleading titles or claims."
+            f"Script outline:\n{outline or '(no script)'}\n\n"
+            "Write everything in the same language as the script outline. Titles max 90 characters, "
+            "honest (no clickbait or claims the script does not make). Description: 2 short paragraphs "
+            "summarising what viewers learn plus a call to subscribe; do NOT include timestamps or chapters. "
+            "Tags: lowercase search phrases.\n"
+            "Return JSON: {\"titles\": [5 options], \"description\": \"...\", \"tags\": [15], "
+            "\"hashtags\": [3], \"thumbnail_text\": [3 options]}."
         )
         result, _ = self._run_llm(
             business=business,
             role_key="seo_specialist",
-            system="You are an SEO specialist. Return valid JSON only.",
+            system="You are a YouTube SEO specialist. Return valid JSON only.",
             prompt=prompt,
             task_type="seo",
         )
         data = result.try_json()
         if not isinstance(data, dict):
             raise ProviderNotConfiguredError("SEO provider returned an unusable payload.")
+        chapters = self.video_chapters(project)
+        data["chapters"] = chapters
+        description = str(data.get("description") or "").strip()
+        if chapters:
+            description += "\n\n" + "\n".join(f"{c['timestamp']} {c['title']}" for c in chapters)
+        hashtags = [h if str(h).startswith("#") else f"#{h}" for h in data.get("hashtags") or []]
+        if hashtags:
+            description += "\n\n" + " ".join(str(h).replace(" ", "") for h in hashtags[:3])
+        data["youtube_description"] = description.strip()
         asset = ContentAsset(
             project_id=project.id,
             business_id=business.id,
