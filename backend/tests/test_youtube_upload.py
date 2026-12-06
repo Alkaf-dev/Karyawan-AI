@@ -198,3 +198,49 @@ def test_reconnect_moves_pending_posts_and_settings(business):
         assert old.status == "disconnected"
     finally:
         db.close()
+
+
+def test_retention_refreshes_connected_and_deletes_stale_disconnected(business, monkeypatch):
+    import uuid as _uuid
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.models.social import SocialAccount, SocialPlatform
+    from app.models.youtube import YouTubeChannel, YouTubeVideo
+    from app.services import youtube as yt_service
+
+    synced: list = []
+    monkeypatch.setattr(yt_service.YouTubeService, "sync_channel", lambda self, account: synced.append(account.id))
+    db = SessionLocal()
+    try:
+        business_id = _uuid.UUID(business["id"])
+        platform = db.scalar(select(SocialPlatform).where(SocialPlatform.key == "youtube"))
+        live = SocialAccount(business_id=business_id, platform_id=platform.id, platform_key="youtube",
+                             external_id="UClive", status="connected")
+        gone = SocialAccount(business_id=business_id, platform_id=platform.id, platform_key="youtube",
+                             external_id="UCgone", status="disconnected",
+                             meta={"category_id": "27", "title": "Old channel", "subscriber_count": 5})
+        recent = SocialAccount(business_id=business_id, platform_id=platform.id, platform_key="youtube",
+                               external_id="UCrecent", status="disconnected")
+        db.add_all([live, gone, recent])
+        db.flush()
+        stale_channel = YouTubeChannel(business_id=business_id, social_account_id=gone.id, channel_id="UCgone-ch")
+        recent_channel = YouTubeChannel(business_id=business_id, social_account_id=recent.id, channel_id="UCrecent-ch")
+        db.add_all([stale_channel, recent_channel])
+        db.flush()
+        db.add(YouTubeVideo(channel_id=stale_channel.id, business_id=business_id, video_id="v-stale", title="t"))
+        db.commit()
+
+        result = yt_service.enforce_youtube_data_retention(db, now=datetime.now(timezone.utc) + timedelta(days=0))
+        assert live.id in synced and result["channels_deleted"] == 0  # nothing is 30 days old yet
+
+        result = yt_service.enforce_youtube_data_retention(db, now=datetime.now(timezone.utc) + timedelta(days=31))
+        assert result["channels_deleted"] >= 2
+        assert db.scalar(select(YouTubeChannel).where(YouTubeChannel.channel_id == "UCgone-ch")) is None
+        assert db.scalar(select(YouTubeVideo).where(YouTubeVideo.video_id == "v-stale")) is None
+        db.refresh(gone)
+        assert gone.meta == {"category_id": "27"} and gone.followers == 0
+    finally:
+        db.close()

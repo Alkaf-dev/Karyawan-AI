@@ -153,7 +153,10 @@ def disconnect_account(account_id: uuid.UUID, db: DB, user: CurrentUser):
     if token:
         db.delete(token)
     account.status = "disconnected"
-    account.error_note = "Disconnected by owner; historical posts and metrics are retained."
+    account.error_note = (
+        "Disconnected by owner. Your posts are kept; platform data (channel/video statistics) "
+        "is deleted within 30 days unless you reconnect."
+    )
     db.add(account)
     record_audit(
         db,

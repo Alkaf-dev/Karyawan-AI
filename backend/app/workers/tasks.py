@@ -127,3 +127,14 @@ def billing_maintenance():
         return {"expired_orders": expired_orders, **subscriptions}
     finally:
         db.close()
+
+
+@celery_app.task(name="karyawan.youtube_data_retention")
+def youtube_data_retention():
+    from app.services.youtube import enforce_youtube_data_retention
+
+    db = SessionLocal()
+    try:
+        return enforce_youtube_data_retention(db)
+    finally:
+        db.close()

@@ -31,6 +31,20 @@ export default function TermsPage() {
         <li>Dilarang memakai aplikasi untuk konten yang melanggar hukum, menyesatkan, atau melanggar hak cipta.</li>
       </ul>
 
+      <h2>Layanan API YouTube</h2>
+      <p>
+        Fitur YouTube di aplikasi ini menggunakan YouTube API Services. Dengan menyambungkan atau memakai fitur
+        YouTube, Anda menyatakan setuju untuk terikat pada{" "}
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer">
+          Persyaratan Layanan YouTube
+        </a>
+        . Penggunaan data Anda oleh Google diatur dalam{" "}
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">
+          Kebijakan Privasi Google
+        </a>
+        .
+      </p>
+
       <h2>Konten buatan AI</h2>
       <p>
         Konten yang dihasilkan AI dapat mengandung kekeliruan. Periksa kembali fakta penting sebelum menerbitkan.

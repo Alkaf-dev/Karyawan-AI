@@ -23,6 +23,7 @@ from app.models.social import SocialAccount, SocialPost, SocialPostPlatform
 from app.models.youtube import (
     YouTubeChannel,
     YouTubeMonetizationStatus,
+    YouTubePlaylist,
     YouTubeVideo,
     YouTubeVideoAnalytics,
 )
@@ -464,3 +465,53 @@ class YouTubeService:
         from app.services.social import SocialService
 
         return SocialService(self.db).publish_post(post)
+
+
+RETENTION_DAYS = 30  # YouTube Developer Policies: refresh or delete stored API data within 30 days.
+# Owner preferences (not YouTube API data) that survive the retention sweep.
+OWNER_SETTINGS = ("default_privacy", "category_id", "language", "default_playlist")
+
+
+def enforce_youtube_data_retention(db: Session, now: datetime | None = None) -> dict:
+    """Refresh data of connected channels and delete API data of channels disconnected 30+ days ago."""
+    from sqlalchemy import delete
+
+    now = now or datetime.now(timezone.utc)
+    refreshed, failed, deleted = 0, 0, 0
+    service = YouTubeService(db)
+    for account in db.scalars(
+        select(SocialAccount).where(SocialAccount.platform_key == "youtube", SocialAccount.status == "connected")
+    ).all():
+        try:
+            service.sync_channel(account)
+            refreshed += 1
+        except Exception:  # an expired grant must not block the retention sweep
+            db.rollback()
+            failed += 1
+
+    cutoff = now - timedelta(days=RETENTION_DAYS)
+    for channel in db.scalars(select(YouTubeChannel)).all():
+        account = db.get(SocialAccount, channel.social_account_id) if channel.social_account_id else None
+        if account and account.status == "connected":
+            continue
+        changed_at = account.updated_at if account and account.updated_at else channel.updated_at
+        if changed_at and changed_at.tzinfo is None:
+            changed_at = changed_at.replace(tzinfo=timezone.utc)
+        if changed_at and changed_at > cutoff:
+            continue
+        video_ids = [v.id for v in db.scalars(select(YouTubeVideo).where(YouTubeVideo.channel_id == channel.id))]
+        if video_ids:
+            db.execute(delete(YouTubeVideoAnalytics).where(YouTubeVideoAnalytics.youtube_video_id.in_(video_ids)))
+            db.execute(delete(YouTubeVideo).where(YouTubeVideo.id.in_(video_ids)))
+        db.execute(delete(YouTubeMonetizationStatus).where(YouTubeMonetizationStatus.channel_id == channel.id))
+        db.execute(delete(YouTubePlaylist).where(YouTubePlaylist.channel_id == channel.id))
+        if account:
+            account.meta = {k: v for k, v in (account.meta or {}).items() if k in OWNER_SETTINGS}
+            account.followers = 0
+            account.error_note = "YouTube API data deleted after 30 days without an active connection."
+            db.add(account)
+        db.delete(channel)
+        deleted += 1
+    db.commit()
+    return {"refreshed": refreshed, "refresh_failed": failed, "channels_deleted": deleted}
+

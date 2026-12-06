@@ -309,6 +309,23 @@ export default function SocialPage() {
                         </Badge>
                       ))}
                     </div>
+                    {platform.key === "youtube" ? (
+                      <p className="mt-2.5 text-[10px] leading-relaxed text-slate-500">
+                        Dengan menyambungkan YouTube, Anda setuju dengan{" "}
+                        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noreferrer" className="underline">
+                          Persyaratan Layanan YouTube
+                        </a>{" "}
+                        dan{" "}
+                        <a href="/privacy" className="underline">
+                          Kebijakan Privasi
+                        </a>{" "}
+                        kami. Akses bisa dicabut kapan saja di{" "}
+                        <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer" className="underline">
+                          izin akun Google
+                        </a>
+                        .
+                      </p>
+                    ) : null}
                     <div className="mt-3 flex items-center justify-between">
                       <a
                         href={platform.docs_url}

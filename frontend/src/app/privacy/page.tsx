@@ -20,7 +20,7 @@ export default function PrivacyPage() {
         <li>Data pesanan dan pembayaran yang diperlukan untuk memproses transaksi.</li>
         <li>
           Jika Anda menyambungkan akun YouTube: token akses OAuth, informasi channel (nama, ID, statistik), daftar
-          video, dan data analitik channel Anda.
+          video, dan data analitik channel Anda (termasuk perkiraan pendapatan, jika channel sudah dimonetisasi).
         </li>
       </ul>
 
@@ -51,6 +51,13 @@ export default function PrivacyPage() {
         , termasuk ketentuan Limited Use.
       </p>
 
+      <h2>Penyimpanan di perangkat Anda</h2>
+      <p>
+        Aplikasi menyimpan token sesi login di penyimpanan browser Anda (local storage) agar Anda tetap masuk.
+        Kami tidak memakai cookie iklan atau pelacak pihak ketiga. Data ini terhapus saat Anda keluar (logout) atau
+        membersihkan data browser.
+      </p>
+
       <h2>Penyimpanan dan keamanan</h2>
       <p>
         Data disimpan di server kami dan dilindungi dengan koneksi terenkripsi (HTTPS). Token OAuth disimpan dalam
@@ -67,8 +74,9 @@ export default function PrivacyPage() {
           .
         </li>
         <li>
-          Setelah sambungan diputus, token akses dihapus. Data YouTube yang tersimpan dihapus paling lambat 30 hari,
-          atau lebih cepat atas permintaan Anda.
+          Saat sambungan diputus, token akses langsung dihapus. Data YouTube yang tersimpan (statistik channel dan
+          video) dihapus otomatis paling lambat 30 hari kemudian, atau lebih cepat atas permintaan Anda. Selama
+          tersambung, data tersebut diperbarui setiap hari.
         </li>
         <li>Untuk menghapus akun dan seluruh data, hubungi pengelola aplikasi melalui email dukungan.</li>
       </ul>

@@ -42,6 +42,10 @@ celery_app.conf.beat_schedule = {
         "task": "karyawan.weekly_executive_reports",
         "schedule": crontab(day_of_week="monday", hour=6, minute=0),
     },
+    "youtube-data-retention-daily": {
+        "task": "karyawan.youtube_data_retention",
+        "schedule": crontab(hour=3, minute=45),
+    },
     "billing-maintenance-hourly": {
         "task": "karyawan.billing_maintenance",
         "schedule": crontab(minute=15),
