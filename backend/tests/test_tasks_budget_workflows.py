@@ -110,3 +110,30 @@ def test_weekly_executive_report_workflow_completes(client, business, owner_head
     assert tasks.status_code == 200
     assert len(tasks.json()) == 1
     assert tasks.json()[0]["status"] == "completed"
+
+
+def test_fractional_ai_costs_accumulate_in_budget(client, owner_headers, business):
+    """Cheap-model calls cost fractions of a cent; they must not round to zero."""
+    from decimal import Decimal
+
+    from app.core.database import SessionLocal
+    from app.services.budget import BudgetService
+
+    month = BudgetService.current_month()
+    response = client.put(
+        f"/api/v1/businesses/{business['id']}/budgets",
+        headers=owner_headers,
+        json={"month": month, "total_amount": "5", "ai_budget": "4"},
+    )
+    assert response.status_code == 200, response.text
+    db = SessionLocal()
+    try:
+        import uuid as _uuid
+
+        service = BudgetService(db)
+        for _ in range(3):
+            service.record_ai_spend(_uuid.UUID(business["id"]), Decimal("0.000554"), reason="test")
+        budget = service.get_budget(_uuid.UUID(business["id"]))
+        assert budget.ai_spent == Decimal("0.001662")
+    finally:
+        db.close()

@@ -70,8 +70,9 @@ class BusinessBudget(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ai_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
     content_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
     ads_budget: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
-    spent_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
-    ai_spent: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0"))
+    # 6 decimals: per-call AI costs are fractions of a cent and must not round to zero.
+    spent_amount: Mapped[Decimal] = mapped_column(Numeric(14, 6), default=Decimal("0"))
+    ai_spent: Mapped[Decimal] = mapped_column(Numeric(14, 6), default=Decimal("0"))
     status: Mapped[str] = mapped_column(String(30), default="active")
 
 
