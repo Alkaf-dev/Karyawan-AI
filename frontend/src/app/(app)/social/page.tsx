@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { AutoPublishCard } from "@/components/auto-publish-card";
 import { useBusiness, useToast } from "@/components/providers";
 import {
   Badge,
@@ -242,6 +243,8 @@ export default function SocialPage() {
           </>
         }
       />
+
+      <AutoPublishCard />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Connected accounts" value={activeAccounts.length} icon={<Link2 className="size-4" />} tone="accent" />
