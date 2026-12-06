@@ -195,13 +195,24 @@ class YouTubeAdapter(OAuthPlatform):
         privacy_status: str = "private",
         publish_at: datetime | None = None,
         category_id: str = "22",
+        language: str | None = None,
+        contains_synthetic_media: bool = True,
     ) -> dict:
         if not file_path.exists():
             raise ExternalServiceError("Video file missing for upload")
         size = file_path.stat().st_size
+        snippet = {"title": title[:100], "description": description[:5000], "tags": tags[:500], "categoryId": category_id}
+        if language:
+            snippet["defaultLanguage"] = language
+            snippet["defaultAudioLanguage"] = language
         metadata = {
-            "snippet": {"title": title[:100], "description": description[:5000], "tags": tags[:500], "categoryId": category_id},
-            "status": {"privacyStatus": privacy_status, "selfDeclaredMadeForKids": False},
+            "snippet": snippet,
+            # YouTube requires disclosure of realistic altered or synthetic (AI) media.
+            "status": {
+                "privacyStatus": privacy_status,
+                "selfDeclaredMadeForKids": False,
+                "containsSyntheticMedia": contains_synthetic_media,
+            },
         }
         if publish_at:
             metadata["status"]["privacyStatus"] = "private"
@@ -232,6 +243,25 @@ class YouTubeAdapter(OAuthPlatform):
             raise ExternalServiceError(f"YouTube upload failed: {upload.text[:500]}")
         data = upload.json()
         return {"video_id": data.get("id"), "status": data.get("status", {}), "snippet": data.get("snippet", {})}
+
+    def set_thumbnail(self, access_token: str, video_id: str, image_path: Path) -> dict:
+        """Upload a custom thumbnail (needs a phone-verified channel; images must be under 2 MB)."""
+        if not image_path.exists():
+            raise ExternalServiceError("Thumbnail file missing for upload")
+        data = image_path.read_bytes()
+        if len(data) > 2 * 1024 * 1024:
+            raise ExternalServiceError("Thumbnail is larger than YouTube's 2 MB limit")
+        mime = "image/png" if image_path.suffix.lower() == ".png" else "image/jpeg"
+        with httpx.Client(timeout=120) as client:
+            response = client.post(
+                "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
+                params={"videoId": video_id, "uploadType": "media"},
+                headers={"Authorization": f"Bearer {access_token}", "Content-Type": mime},
+                content=data,
+            )
+        if response.status_code >= 400:
+            raise ExternalServiceError(f"YouTube thumbnail upload failed: {response.text[:400]}")
+        return response.json()
 
     def update_video(self, access_token: str, video_id: str, **fields) -> dict:
         part_map = {"title": "snippet.title", "description": "snippet.description", "tags": "snippet.tags", "category_id": "snippet.categoryId"}

@@ -566,6 +566,25 @@ class SocialService:
             return {"platform": target.platform_key, "status": "scheduled", "job_id": str(job.id)}
         return self._run_job(job, post, target, account, business)
 
+    def _upload_project_thumbnail(self, adapter, access_token: str, video_id: str, project_id) -> str:
+        """Attach the project's latest thumbnail; never fails the upload itself."""
+        from app.models.content import ContentAsset
+        from app.services.content_factory import _local_path_from_url
+        from app.services.storage import get_storage
+
+        thumbnail = self.db.scalar(
+            select(ContentAsset)
+            .where(ContentAsset.project_id == project_id, ContentAsset.asset_type == "thumbnail")
+            .order_by(ContentAsset.created_at.desc())
+        )
+        if not thumbnail:
+            return "none"
+        try:
+            adapter.set_thumbnail(access_token, video_id, _local_path_from_url(get_storage(), thumbnail.storage_url))
+            return "uploaded"
+        except Exception as exc:  # e.g. channel not phone-verified yet
+            return f"failed: {str(exc)[:300]}"
+
     def _run_job(
         self,
         job: PublishingJob,
@@ -593,8 +612,14 @@ class SocialService:
                     tags=post.hashtags,
                     privacy_status=(account.meta or {}).get("default_privacy", "private"),
                     publish_at=post.scheduled_at,
+                    category_id=str((account.meta or {}).get("category_id") or "22"),
+                    language=(account.meta or {}).get("language") or None,
                 )
                 external_id = result["video_id"]
+                if external_id and post.content_project_id:
+                    extra["thumbnail"] = self._upload_project_thumbnail(
+                        adapter, access_token, external_id, post.content_project_id
+                    )
                 channel = self.db.scalar(
                     select(YouTubeChannel).where(YouTubeChannel.social_account_id == account.id)
                 )
