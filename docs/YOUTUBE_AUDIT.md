@@ -90,7 +90,13 @@ Each user can only access the channel they authorized.
 > - `yt-analytics.readonly` — show views, watch time and audience retention to the owner.
 > - `yt-analytics-monetary.readonly` — show estimated revenue to the owner once their channel is monetized.
 
-**Quota:** the default 10,000 units/day is enough for now (a few uploads per day). No quota increase requested.
+**Quota / reason for the request** (di formulir, Bagian 1 pilih opsi pertama: "Menyelesaikan audit kepatuhan
+untuk meminta kuota tambahan"):
+
+> The main goal of this request is to pass the compliance audit so that videos uploaded through our verified
+> client are no longer locked as private. We also request a modest increase to 20,000 units/day: each user
+> channel needs one upload with thumbnail and playlist placement per day plus a daily statistics refresh, and
+> we expect up to 5 connected channels in the next 6 months.
 
 **Demo account for reviewers:** *(email dan kata sandi akun demo dari langkah persiapan 2)*
 
