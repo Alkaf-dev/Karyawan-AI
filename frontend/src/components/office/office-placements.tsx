@@ -18,6 +18,7 @@ import {
   ROLE_LABELS,
   filterCharacters,
   getCharacter,
+  inCategory,
   type CharacterActivity,
   type CharacterGender,
   type CharacterRole,
@@ -61,7 +62,7 @@ export function CharacterLibraryPanel({
           </button>
         ))}
         {CHARACTER_CATEGORIES.map((item) => {
-          const count = CHARACTERS.filter((character) => item.roles.includes(character.role)).length;
+          const count = CHARACTERS.filter((character) => inCategory(item, character)).length;
           return (
             <button
               key={item.key}

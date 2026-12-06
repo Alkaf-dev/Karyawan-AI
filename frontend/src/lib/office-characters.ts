@@ -55,17 +55,26 @@ export const ROLE_LABELS: Record<CharacterRole, string> = {
   operations: "Operations",
 };
 
-/** Library panel categories. A category with no characters yet stays listed but empty. */
-export type CharacterCategory = { key: string; label: string; roles: readonly CharacterRole[] };
+/**
+ * Library panel categories: the characters of some roles, plus any picked by id. A category can
+ * borrow characters from other roles (the library has no marketing role, so Marketing lists the
+ * smart-casual, creative-looking ones); a character may sit in more than one category.
+ */
+export type CharacterCategory = { key: string; label: string; roles: readonly CharacterRole[]; ids?: readonly string[] };
 export const CHARACTER_CATEGORIES: readonly CharacterCategory[] = [
   { key: "managers", label: "Managers", roles: ["manager", "executive", "team-lead"] },
   { key: "developers", label: "Developers", roles: ["developer"] },
   { key: "researchers", label: "Researchers", roles: ["researcher", "analyst"] },
-  { key: "marketing", label: "Marketing", roles: [] },
+  { key: "marketing", label: "Marketing", roles: [], ids: ["m-08", "m-13", "m-15", "m-17", "f-07", "f-16", "f-19", "f-20"] },
   { key: "finance", label: "Finance", roles: ["finance"] },
   { key: "assistants", label: "Assistants", roles: ["assistant", "support"] },
   { key: "operations", label: "Operations", roles: ["operations"] },
 ];
+
+/** True when the character is listed in the category. */
+export function inCategory(category: CharacterCategory, character: Pick<OfficeCharacterEntry, "id" | "role">) {
+  return category.roles.includes(character.role) || Boolean(category.ids?.includes(character.id));
+}
 
 const byId = new Map(CHARACTERS.map((character) => [character.id, character]));
 
@@ -90,7 +99,7 @@ export function filterCharacters(filters: { gender?: CharacterGender | null; cat
     (character) =>
       (!filters.gender || character.gender === filters.gender) &&
       (!filters.role || character.role === filters.role) &&
-      (!category || category.roles.includes(character.role)),
+      (!category || inCategory(category, character)),
   )
     .slice()
     .sort((a, b) => a.id.localeCompare(b.id));

@@ -8,6 +8,7 @@ import { Check, Sparkles } from "lucide-react";
 import {
   CHARACTERS,
   CHARACTER_CATEGORIES,
+  inCategory,
   CHARACTER_GENDERS,
   GENDER_LABELS,
   ROLE_LABELS,
@@ -81,7 +82,7 @@ export function CharacterPicker({ value, automatic, chosen, busy = false, onPick
           Semua role
         </button>
         {CHARACTER_CATEGORIES.map((item) => {
-          const count = CHARACTERS.filter((character) => item.roles.includes(character.role)).length;
+          const count = CHARACTERS.filter((character) => inCategory(item, character)).length;
           return (
             <button
               key={item.key}
