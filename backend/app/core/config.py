@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     # Used only when that provider has an API key; otherwise the graphic designer agent's own model.
     visual_planning_provider: str = ""
     visual_planning_model: str = ""
+    # Comma-separated backups on the same provider, tried in order when the planner model is busy.
+    visual_planning_fallback_models: str = ""
     # Shared secret of the render agent on the owner's computer (local ComfyUI). Empty: feature off.
     render_agent_token: str = ""
     # Scenes per story video animated by the local agent (about 11 minutes each on a laptop GPU).

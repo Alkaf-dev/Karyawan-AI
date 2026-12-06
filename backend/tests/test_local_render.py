@@ -299,12 +299,13 @@ def test_busy_gemini_stops_the_start_and_says_when_to_retry(client, owner_header
     _fakes(monkeypatch, rendered)
     monkeypatch.setattr(settings, "visual_planning_provider", "gemini")
     monkeypatch.setattr(settings, "visual_planning_model", "gemini-4-hydrogen")
+    monkeypatch.setattr(settings, "visual_planning_fallback_models", "gemini-3.5-flash-lite")
     monkeypatch.setattr(ai_module, "provider_is_configured", lambda db, provider: True)
     calls: list = []
 
     def busy_llm(self, **kwargs):
-        calls.append(kwargs.get("provider"))
-        raise ProviderBusyError("Gemini (gemini-4-hydrogen) sedang penuh. Coba lagi sekitar pukul 10:15 WIB.")
+        calls.append((kwargs.get("provider"), kwargs.get("model")))
+        raise ProviderBusyError(f"Gemini ({kwargs.get('model')}) sedang penuh. Coba lagi sekitar pukul 10:15 WIB.")
 
     monkeypatch.setattr(ContentFactory, "_run_llm", busy_llm)
     agent = {"Authorization": f"Bearer {TOKEN}"}
@@ -312,7 +313,9 @@ def test_busy_gemini_stops_the_start_and_says_when_to_retry(client, owner_header
     client.post("/api/v1/render-agent/claim", json={}, headers=agent)
     response = client.post(f"/api/v1/content/projects/{project_id}/local-render", headers=owner_headers, json={})
     assert response.status_code == 503 and "Coba lagi sekitar pukul 10:15 WIB" in response.text
-    assert calls == ["gemini"]  # no silent switch to a paid model
+    assert "gemini-4-hydrogen" in response.text  # the main model's message
+    # the free backup was tried too, and nothing else: no silent switch to a paid model
+    assert calls == [("gemini", "gemini-4-hydrogen"), ("gemini", "gemini-3.5-flash-lite")]
     state = client.get(f"/api/v1/content/projects/{project_id}/local-render", headers=owner_headers).json()
     assert state["active"] is False and state["images"]["total"] == 0
 
@@ -381,3 +384,33 @@ def test_gemini_thinking_models_get_room_to_answer(monkeypatch):
     assert sent[0]["generationConfig"]["maxOutputTokens"] == 9000 and result.text == '{"ok": 1}'
     service._gemini("k", "gemini-1.5-flash", [{"role": "user", "content": "x"}], None, 0.4, 3000, True)
     assert sent[1]["generationConfig"]["maxOutputTokens"] == 3000
+
+
+def test_busy_planner_falls_back_to_the_free_backup_model(client, owner_headers, business, monkeypatch):
+    from app.core.errors import ProviderBusyError
+    from app.services import ai as ai_module
+
+    rendered: list = []
+    _fakes(monkeypatch, rendered)
+    monkeypatch.setattr(settings, "visual_planning_provider", "gemini")
+    monkeypatch.setattr(settings, "visual_planning_model", "gemini-4-hydrogen")
+    monkeypatch.setattr(settings, "visual_planning_fallback_models", " gemini-3.5-flash-lite , gemini-4-hydrogen")
+    monkeypatch.setattr(ai_module, "provider_is_configured", lambda db, provider: True)
+    good = ContentFactory._run_llm
+    models: list = []
+
+    def flaky_llm(self, **kwargs):
+        models.append(kwargs.get("model"))
+        if kwargs.get("model") == "gemini-4-hydrogen":
+            raise ProviderBusyError("Gemini (gemini-4-hydrogen) sedang penuh.")
+        return good(self, **kwargs)
+
+    monkeypatch.setattr(ContentFactory, "_run_llm", flaky_llm)
+    agent = {"Authorization": f"Bearer {TOKEN}"}
+    project_id = _project(uuid.UUID(business["id"]))
+    client.post("/api/v1/render-agent/claim", json={}, headers=agent)
+    response = client.post(f"/api/v1/content/projects/{project_id}/local-render", headers=owner_headers, json={})
+    assert response.status_code == 200, response.text
+    assert models == ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+    state = client.get(f"/api/v1/content/projects/{project_id}/local-render", headers=owner_headers).json()
+    assert state["active"] is True and state["images"]["total"] > 0

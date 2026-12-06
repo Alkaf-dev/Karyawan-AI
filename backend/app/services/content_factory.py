@@ -860,24 +860,31 @@ class ContentFactory:
         parsed: dict | None = None
         # The configured planner (e.g. Gemini's free tier) only: no silent switch to a paid model.
         # When it is busy or out of quota, `strict` callers get an error saying until when.
-        try:
-            result, _ = self._run_llm(
-                business=business,
-                role_key="graphic_designer",
-                system="You are the art director of a faceless documentary YouTube channel. Reply with JSON only.",
-                prompt=prompt,
-                task_type="visual_planning",
-                max_tokens=3000,
-                **self._visual_planner(),
-            )
-            data = result.try_json()
-            parsed = data if isinstance(data, dict) and data.get("sections") else None
-        except ProviderBusyError:
-            if strict:
-                raise
-            parsed = None
-        except (ProviderNotConfiguredError, AppError):
-            parsed = None
+        busy: ProviderBusyError | None = None
+        for planner in self._visual_planners():
+            try:
+                result, _ = self._run_llm(
+                    business=business,
+                    role_key="graphic_designer",
+                    system="You are the art director of a faceless documentary YouTube channel. Reply with JSON only.",
+                    prompt=prompt,
+                    task_type="visual_planning",
+                    max_tokens=3000,
+                    **planner,
+                )
+                data = result.try_json()
+                parsed = data if isinstance(data, dict) and data.get("sections") else None
+                busy = None
+                break
+            except ProviderBusyError as exc:  # full or out of quota: try the next free backup
+                busy = busy or exc
+                parsed = None
+            except (ProviderNotConfiguredError, AppError):
+                parsed = None
+                busy = None
+                break
+        if busy is not None and strict:
+            raise busy  # every model was busy: the main model's message says until when
         if strict and not parsed:
             raise ValidationError("The image prompts could not be written (unreadable reply). Try again.")
         by_section: dict[int, list[str]] = {}
@@ -909,6 +916,20 @@ class ContentFactory:
         if provider and settings.visual_planning_model and provider_is_configured(self.db, provider):
             return {"provider": provider, "model": settings.visual_planning_model}
         return {}
+
+    def _visual_planners(self) -> list[dict[str, str]]:
+        """The planner, then its same-provider backups (VISUAL_PLANNING_FALLBACK_MODELS) for busy spells."""
+        from app.core.config import settings
+
+        main = self._visual_planner()
+        if not main:
+            return [main]
+        planners = [main]
+        for model in settings.visual_planning_fallback_models.split(","):
+            model = model.strip()
+            if model and all(model != p["model"] for p in planners):
+                planners.append({"provider": main["provider"], "model": model})
+        return planners
 
     @staticmethod
     def _pick_motions(parsed: dict | None, counts: list[int], wanted: int) -> list[tuple[int, int, str]]:
