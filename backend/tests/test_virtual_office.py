@@ -240,3 +240,111 @@ def test_office_employee_appearance_is_tenant_scoped(client, business, owner_hea
         headers=other_user["headers"],
     )
     assert response.status_code in {403, 404}
+
+
+def _room_spot(room):
+    return room["x"] + room["width"] / 2, room["y"] + room["height"] / 2
+
+
+def _agent_view(snapshot):
+    return {item["id"]: (item.get("agent_status"), (item.get("state") or {}).get("state")) for item in snapshot["employees"]}
+
+
+def test_office_placement_lifecycle_never_touches_agents(client, business, owner_headers):
+    base = f"/api/v1/businesses/{business['id']}/office/placements"
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    before = _agent_view(snapshot)
+    lounge = next(room for room in snapshot["rooms"] if room["key"] == "employee_lounge")
+    meeting = next(room for room in snapshot["rooms"] if room["key"] == "meeting_room")
+    employee = snapshot["employees"][0]
+    x, y = _room_spot(lounge)
+
+    created = client.post(
+        base,
+        json={"character_id": "f-07", "room_id": lounge["id"], "x": x, "y": y, "label": "Tamu"},
+        headers=owner_headers,
+    )
+    assert created.status_code == 201, created.text
+    placement = created.json()
+    assert placement["posture"] == "standing" and placement["activity"] == "auto"
+    assert placement["employee_id"] is None
+
+    # swap, sit, set role and activity, link to an employee, move to another room
+    mx, my = _room_spot(meeting)
+    changed = client.patch(
+        f"{base}/{placement['id']}",
+        json={
+            "character_id": "m-12",
+            "posture": "sitting",
+            "role": "finance",
+            "activity": "meeting",
+            "employee_id": employee["id"],
+            "room_id": meeting["id"],
+            "x": mx,
+            "y": my,
+        },
+        headers=owner_headers,
+    )
+    assert changed.status_code == 200, changed.text
+    body = changed.json()
+    assert body["character_id"] == "m-12" and body["posture"] == "sitting"
+    assert body["role"] == "finance" and body["activity"] == "meeting"
+    assert body["room_id"] == meeting["id"] and body["employee_id"] == employee["id"]
+    assert body["employee_name"] == employee["name"]
+    assert body["label"] == "Tamu"  # untouched fields stay
+
+    after = _snapshot(client, owner_headers, business["id"])
+    assert [item["id"] for item in after["placements"]] == [placement["id"]]
+    # placing and linking is visual only: every agent keeps its status and state
+    assert _agent_view(after) == before
+    assert len(after["employees"]) == len(snapshot["employees"])
+
+    # unlink and clear the role with explicit nulls; other fields stay
+    unlinked = client.patch(f"{base}/{placement['id']}", json={"employee_id": None, "role": None}, headers=owner_headers)
+    assert unlinked.status_code == 200, unlinked.text
+    assert unlinked.json()["employee_id"] is None and unlinked.json()["role"] is None
+    assert unlinked.json()["posture"] == "sitting"
+
+    removed = client.delete(f"{base}/{placement['id']}", headers=owner_headers)
+    assert removed.status_code == 200, removed.text
+    assert _snapshot(client, owner_headers, business["id"])["placements"] == []
+    assert client.delete(f"{base}/{placement['id']}", headers=owner_headers).status_code == 404
+
+
+def test_office_placement_validation(client, business, owner_headers):
+    base = f"/api/v1/businesses/{business['id']}/office/placements"
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    room = snapshot["rooms"][0]
+    x, y = _room_spot(room)
+    bad_id = client.post(base, json={"character_id": "x-99", "room_id": room["id"], "x": x, "y": y}, headers=owner_headers)
+    assert bad_id.status_code == 422
+    bad_activity = client.post(
+        base, json={"character_id": "m-01", "room_id": room["id"], "x": x, "y": y, "activity": "dancing"}, headers=owner_headers
+    )
+    assert bad_activity.status_code == 422
+    outside = client.post(
+        base, json={"character_id": "m-01", "room_id": room["id"], "x": room["x"] + room["width"] + 3, "y": y}, headers=owner_headers
+    )
+    assert outside.status_code in {400, 422}, outside.text
+
+    employee = snapshot["employees"][0]
+    first = client.post(
+        base, json={"character_id": "m-01", "room_id": room["id"], "x": x, "y": y, "employee_id": employee["id"]}, headers=owner_headers
+    )
+    assert first.status_code == 201, first.text
+    second = client.post(
+        base, json={"character_id": "m-02", "room_id": room["id"], "x": x, "y": y, "employee_id": employee["id"]}, headers=owner_headers
+    )
+    assert second.status_code in {400, 409, 422}, second.text
+
+
+def test_office_placement_is_tenant_scoped(client, business, owner_headers, other_user):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    room = snapshot["rooms"][0]
+    x, y = _room_spot(room)
+    response = client.post(
+        f"/api/v1/businesses/{business['id']}/office/placements",
+        json={"character_id": "m-01", "room_id": room["id"], "x": x, "y": y},
+        headers=other_user["headers"],
+    )
+    assert response.status_code in {403, 404}

@@ -48,6 +48,7 @@ const HIJAB = {
   beige: 0xd8cbbd,
   grey: 0x5a5f6b,
   slate: 0x4b4f6b,
+  taupe: 0x5a4a47,
 };
 
 export const CHARACTER_LOOKS: Record<string, CharacterLook> = {
@@ -59,7 +60,7 @@ export const CHARACTER_LOOKS: Record<string, CharacterLook> = {
   "f-05": { hair: "hijab", hijab: HIJAB.ink, top: "cardigan", topColor: 0xece2cf, inner: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "phone" },
   "f-06": { hair: "hijab", hijab: HIJAB.beige, top: "cardigan", topColor: 0xebe0d4, inner: WHITE, bottom: "long-skirt", bottomColor: NAVY, item: "notes" },
   "f-07": { hair: "long", hairColor: 0x2e2624, top: "shirt", topColor: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "tablet" },
-  "f-08": { hair: "long", hairColor: 0x3f2e27, top: "blazer", topColor: 0xd6dae4, inner: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "tablet" },
+  "f-08": { hair: "hijab", hijab: HIJAB.taupe, top: "blazer", topColor: 0xd6dae4, inner: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "tablet" },
   "f-09": { hair: "hijab", hijab: HIJAB.deepNavy, top: "blazer", topColor: 0x232c48, inner: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "tablet" },
   "f-10": { hair: "long", hairColor: 0x3a2a23, top: "shirt", topColor: 0xf1e3c8, bottom: "long-skirt", bottomColor: NAVY },
   "f-11": { hair: "hijab", hijab: HIJAB.navy, top: "shirt", topColor: WHITE, lanyard: true, bottom: "pants", bottomColor: NAVY, item: "tablet" },

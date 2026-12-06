@@ -32,6 +32,7 @@ from app.models.office import (
 from app.models.workflow import Task
 from app.services.agent_registry import ensure_departments, get_agents_for_business
 from app.services.office_events import record_office_event
+from app.services.office_placements import list_placements
 
 FLOOR_COLORS = {
     "research": "#112a32",
@@ -1226,6 +1227,7 @@ def build_snapshot(db: Session, business_id: uuid.UUID, *, event_limit: int = 20
             }
             for event in recent_events
         ],
+        "placements": list_placements(db, business_id),
         "scenarios": [
             {
                 "id": scenario.id,

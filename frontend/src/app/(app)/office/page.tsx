@@ -29,6 +29,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { OfficeCanvas } from "@/components/office/office-canvas";
 import { CharacterPicker, OfficeCharacter } from "@/components/office/office-character";
+import { CharacterLibraryPanel, PlacementInspector, type PlacementChange } from "@/components/office/office-placements";
 import { useBusiness, useToast } from "@/components/providers";
 import {
   Badge,
@@ -44,13 +45,14 @@ import {
   Select,
   Textarea,
 } from "@/components/ui";
-import { get, patch, post } from "@/lib/api";
-import { autoCharacterFor, characterFor, hasChosenCharacter } from "@/lib/office-characters";
+import { del, get, patch, post } from "@/lib/api";
+import { autoCharacterFor, characterFor, getCharacter, hasChosenCharacter } from "@/lib/office-characters";
 import type {
   OfficeCommandInput,
   OfficeEmployee,
   OfficeEvent,
   OfficeMeeting,
+  OfficePlacement,
   OfficeRoom,
   OfficeSnapshot,
 } from "@/lib/office-types";
@@ -225,6 +227,11 @@ export default function OfficePage() {
   });
   const [completeSummary, setCompleteSummary] = useState("");
   const [characterOpen, setCharacterOpen] = useState(false);
+  // placed library characters (Character Library panel): visual only, never agents
+  const [selectedPlacementId, setSelectedPlacementId] = useState<string | null>(null);
+  const [armedCharacter, setArmedCharacter] = useState<string | null>(null);
+  const [movingPlacement, setMovingPlacement] = useState(false);
+  const [swapOpen, setSwapOpen] = useState(false);
 
   const snapshotEmployees = snapshot?.employees;
   const snapshotRooms = snapshot?.rooms;
@@ -233,6 +240,12 @@ export default function OfficePage() {
   const meetings = snapshot?.meetings ?? [];
   const selectedEmployee = employees.find((employee) => employee.id === selectedEmployeeId) ?? null;
   const selectedRoom = rooms.find((room) => room.id === selectedRoomId) ?? null;
+  const placements = useMemo(() => snapshot?.placements ?? [], [snapshot?.placements]);
+  const selectedPlacement = placements.find((item) => item.id === selectedPlacementId) ?? null;
+  const linkedEmployeeIds = useMemo(
+    () => new Set(placements.map((item) => item.employee_id).filter(Boolean) as string[]),
+    [placements],
+  );
   const roomById = useMemo(() => new Map(rooms.map((room) => [room.id, room])), [rooms]);
   const employeeByAgent = useMemo(
     () => new Map(employees.map((employee) => [employee.agent_id, employee])),
@@ -326,6 +339,73 @@ export default function OfficePage() {
       toast({ title: "Could not change status", description: error.message, tone: "error" });
     },
   });
+
+  // Placed library characters. Visual only: no agent is created, activated or changed.
+  const placeMutation = useMutation({
+    mutationFn: (input: { character_id: string; room_id: string; x: number; y: number }) =>
+      post<OfficePlacement>(`/businesses/${businessId}/office/placements`, input),
+    onSuccess: (created) => {
+      toast({ title: `${created.character_id} ditaruh di kantor`, tone: "success" });
+      setArmedCharacter(null);
+      setSelectedEmployee(null);
+      setSelectedPlacementId(created.id);
+      refresh();
+    },
+    onError: (error) => {
+      toast({ title: "Gagal menaruh karakter", description: error.message, tone: "error" });
+    },
+  });
+
+  const placementMutation = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: PlacementChange & { room_id?: string; x?: number; y?: number } }) =>
+      patch<OfficePlacement>(`/businesses/${businessId}/office/placements/${id}`, change),
+    onSuccess: () => {
+      setMovingPlacement(false);
+      setSwapOpen(false);
+      refresh();
+    },
+    onError: (error) => {
+      toast({ title: "Gagal mengubah karakter", description: error.message, tone: "error" });
+    },
+  });
+
+  const removePlacementMutation = useMutation({
+    mutationFn: (id: string) => del<{ message: string }>(`/businesses/${businessId}/office/placements/${id}`),
+    onSuccess: () => {
+      toast({ title: "Karakter dihapus dari kantor", tone: "success" });
+      setSelectedPlacementId(null);
+      setMovingPlacement(false);
+      refresh();
+    },
+    onError: (error) => {
+      toast({ title: "Gagal menghapus karakter", description: error.message, tone: "error" });
+    },
+  });
+
+  const roomAt = (x: number, y: number) =>
+    snapshot?.rooms.find((item) => x >= item.x && x < item.x + item.width && y >= item.y && y < item.y + item.height);
+
+  const selectEmployee = (id: string | null) => {
+    setSelectedEmployee(id);
+    if (id) {
+      setSelectedPlacementId(null);
+      setMovingPlacement(false);
+    }
+  };
+
+  const selectPlacement = (id: string | null) => {
+    setSelectedPlacementId(id);
+    setMovingPlacement(false);
+    if (id) {
+      setSelectedEmployee(null);
+      setArmedCharacter(null);
+    }
+  };
+
+  const dropCharacter = (characterId: string, x: number, y: number, roomId: string) => {
+    if (!getCharacter(characterId)) return;
+    placeMutation.mutate({ character_id: characterId, room_id: roomId, x, y });
+  };
 
   // Visual only: swaps which library character the employee wears; the AI agent is untouched.
   const appearanceMutation = useMutation({
@@ -425,6 +505,16 @@ export default function OfficePage() {
 
   const handleFloorClick = (x: number, y: number) => {
     if (!snapshot) return;
+    if (armedCharacter) {
+      const room = roomAt(x, y);
+      if (room) placeMutation.mutate({ character_id: armedCharacter, room_id: room.id, x: x + 0.5, y: y + 0.5 });
+      return;
+    }
+    if (movingPlacement && selectedPlacement) {
+      const room = roomAt(x, y);
+      if (room) placementMutation.mutate({ id: selectedPlacement.id, change: { room_id: room.id, x: x + 0.5, y: y + 0.5 } });
+      return;
+    }
     if (!selectedEmployee) {
       const room = snapshot.rooms.find(
         (item) =>
@@ -562,9 +652,12 @@ export default function OfficePage() {
                 snapshot={snapshot}
                 selectedEmployeeId={selectedEmployeeId}
                 selectedRoomId={selectedRoomId}
-                onSelectEmployee={setSelectedEmployee}
+                selectedPlacementId={selectedPlacementId}
+                onSelectEmployee={selectEmployee}
                 onSelectRoom={setSelectedRoom}
                 onFloorClick={handleFloorClick}
+                onSelectPlacement={selectPlacement}
+                onDropCharacter={dropCharacter}
                 onUnsupported={() => chooseView("2d")}
               />
             ) : (
@@ -595,6 +688,51 @@ export default function OfficePage() {
         </Card>
 
         <div className="min-w-0 space-y-4">
+          {view === "3d" ? (
+            <Card className="p-3">
+              <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
+                  Character Library
+                </p>
+                <span className="text-[10px] text-slate-500">{placements.length}/80 ditaruh</span>
+              </div>
+              {selectedPlacement ? (
+                <div className="mb-3 rounded-xl border border-teal-400/20 bg-teal-400/[0.04] p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-teal-200/80">Karakter terpilih</p>
+                    <button type="button" className="text-[10px] text-slate-500 hover:text-white" onClick={() => selectPlacement(null)}>
+                      Tutup
+                    </button>
+                  </div>
+                  <PlacementInspector
+                    key={selectedPlacement.id}
+                    placement={selectedPlacement}
+                    room={roomById.get(selectedPlacement.room_id)}
+                    employees={employees}
+                    linkedIds={linkedEmployeeIds}
+                    busy={placementMutation.isPending || removePlacementMutation.isPending}
+                    moving={movingPlacement}
+                    onChange={(change) => placementMutation.mutate({ id: selectedPlacement.id, change })}
+                    onSwap={() => setSwapOpen(true)}
+                    onMove={() => setMovingPlacement((value) => !value)}
+                    onRemove={() => removePlacementMutation.mutate(selectedPlacement.id)}
+                  />
+                </div>
+              ) : null}
+              <CharacterLibraryPanel
+                armed={armedCharacter}
+                onArm={(id) => {
+                  setArmedCharacter(id);
+                  if (id) {
+                    setSelectedEmployee(null);
+                    setMovingPlacement(false);
+                  }
+                }}
+                placedCount={placements.length}
+                limit={80}
+              />
+            </Card>
+          ) : null}
           <Card className="p-3">
             <div className="mb-2 flex items-center justify-between gap-2 px-1">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-300">
@@ -1198,6 +1336,26 @@ export default function OfficePage() {
             onPick={(character) =>
               appearanceMutation.mutate({ employeeId: selectedEmployee.id, spriteKey: character?.id ?? "auto" })
             }
+          />
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={swapOpen && Boolean(selectedPlacement)}
+        onClose={() => setSwapOpen(false)}
+        title="Ganti karakter"
+        description="Posisi, aktivitas dan tautan tetap. Hanya tampilan."
+        wide
+      >
+        {selectedPlacement ? (
+          <CharacterPicker
+            value={getCharacter(selectedPlacement.character_id)}
+            chosen
+            busy={placementMutation.isPending}
+            onPick={(character) => {
+              if (character) placementMutation.mutate({ id: selectedPlacement.id, change: { character_id: character.id } });
+              else setSwapOpen(false);
+            }}
           />
         ) : null}
       </Modal>

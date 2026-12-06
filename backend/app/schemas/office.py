@@ -185,6 +185,59 @@ class OfficeEventOut(BaseModel):
     created_at: datetime
 
 
+CHARACTER_ID = r"^[mf]-(0[1-9]|1[0-9]|20)$"
+PLACEMENT_ACTIVITY = r"^(auto|idle|sitting|working|typing|walking|talking|presenting|reading|meeting)$"
+PLACEMENT_ROLE = r"^(manager|executive|team-lead|developer|analyst|researcher|finance|assistant|support|operations)$"
+PLACEMENT_POSTURE = r"^(standing|sitting)$"
+
+
+class OfficePlacementIn(BaseModel):
+    """Place a library character in a room. Visual only: never creates or activates an agent."""
+
+    character_id: str = Field(pattern=CHARACTER_ID)
+    room_id: uuid.UUID
+    x: float = Field(ge=0, le=1000)
+    y: float = Field(ge=0, le=1000)
+    posture: str = Field(default="standing", pattern=PLACEMENT_POSTURE)
+    activity: str = Field(default="auto", pattern=PLACEMENT_ACTIVITY)
+    role: str | None = Field(default=None, pattern=PLACEMENT_ROLE)
+    label: str = Field(default="", max_length=80)
+    employee_id: uuid.UUID | None = None
+
+
+class OfficePlacementPatch(BaseModel):
+    """Change a placed character. Fields left out stay as they are; `employee_id: null` unlinks,
+    `role: null` clears the role. Moving to another room needs room_id with x and y."""
+
+    character_id: str | None = Field(default=None, pattern=CHARACTER_ID)
+    room_id: uuid.UUID | None = None
+    x: float | None = Field(default=None, ge=0, le=1000)
+    y: float | None = Field(default=None, ge=0, le=1000)
+    posture: str | None = Field(default=None, pattern=PLACEMENT_POSTURE)
+    activity: str | None = Field(default=None, pattern=PLACEMENT_ACTIVITY)
+    role: str | None = Field(default=None, pattern=PLACEMENT_ROLE)
+    label: str | None = Field(default=None, max_length=80)
+    employee_id: uuid.UUID | None = None
+
+
+class OfficePlacementOut(BaseModel):
+    id: uuid.UUID
+    room_id: uuid.UUID
+    character_id: str
+    label: str
+    role: str | None
+    x: float
+    y: float
+    posture: str
+    activity: str
+    employee_id: uuid.UUID | None
+    #: shown for a linked character; read from the employee and agent, never written
+    employee_name: str | None = None
+    agent_id: uuid.UUID | None = None
+    agent_status: str | None = None
+    employee_state: str | None = None
+
+
 class OfficeSnapshotOut(BaseModel):
     business_id: uuid.UUID
     generated_at: datetime
@@ -199,6 +252,7 @@ class OfficeSnapshotOut(BaseModel):
     meetings: list[OfficeMeetingOut]
     recent_events: list[OfficeEventOut]
     scenarios: list[dict]
+    placements: list[OfficePlacementOut] = Field(default_factory=list)
     capabilities: dict = Field(default_factory=dict)
 
 

@@ -36,10 +36,10 @@ import {
   type Leg,
 } from "@/lib/office-floors";
 import { lookForCharacter } from "@/lib/office-character-looks";
-import { activityForState, characterFor, getCharacter } from "@/lib/office-characters";
+import { CHARACTER_DRAG_TYPE, activityForState, characterFor, getCharacter, type CharacterActivity } from "@/lib/office-characters";
 
 import { applyPose, targetPose, type Pose } from "./office-3d-poses";
-import type { OfficeEmployee, OfficeSnapshot } from "@/lib/office-types";
+import type { OfficeEmployee, OfficePlacement, OfficeSnapshot } from "@/lib/office-types";
 
 const FLOOR_GAP = 3.1;
 const WALK_SPEED = 1.7;
@@ -111,10 +111,27 @@ type Callbacks = {
   onSelectEmployee: (id: string | null) => void;
   onSelectRoom: (id: string | null) => void;
   onFloorClick: (x: number, y: number) => void;
+  onSelectPlacement?: (id: string | null) => void;
+  /** A library character dropped on a room tile (backend coordinates, tile centre). */
+  onDropCharacter?: (characterId: string, x: number, y: number, roomId: string) => void;
+};
+
+/** A placed library character: decoration that may mirror a linked employee's state. */
+type PlacedView = {
+  id: string;
+  rig: PersonRig;
+  chair: THREE.Group | null;
+  floor: number;
+  characterId: string;
+  seated: boolean;
+  activity: CharacterActivity;
+  phase: number;
+  pose: Pose | null;
 };
 
 type Props = Callbacks & {
   snapshot: OfficeSnapshot;
+  selectedPlacementId?: string | null;
   selectedEmployeeId: string | null;
   selectedRoomId: string | null;
   /** Called when WebGL is unavailable so the page can fall back to the 2D view. */
@@ -155,6 +172,7 @@ export type RoomFocus = { id: string; name: string; color: string; floorName: st
 type Engine = {
   setSnapshot: (snapshot: OfficeSnapshot, structural: boolean) => void;
   setSelection: (employeeId: string | null, roomId: string | null) => void;
+  setPlacementSelection: (placementId: string | null) => void;
   setFloor: (floor: number) => void;
   setMode: (mode: ViewMode) => void;
   stepRoom: (delta: number) => void;
@@ -225,6 +243,8 @@ function createEngine(
   let snapshot: OfficeSnapshot | null = null;
   let activeFloor = 1;
   let selectedEmployee: string | null = null;
+  let selectedPlacement: string | null = null;
+  const placed = new Map<string, PlacedView>();
   let selectedRoom: string | null = null;
   let hovered: string | null = null;
   let seats = new Map<string, { floor: number; x: number; y: number }>();
@@ -832,6 +852,96 @@ function createEngine(
     }
   };
 
+  // ---------------------------------------------------------------- placed library characters
+
+  /** A plain office chair for a placed character that sits; it turns with the figure. */
+  const chairFor = () => {
+    const group = new THREE.Group();
+    const frame = mat(0x2b2e33);
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.32), frame);
+    seat.position.set(0, SEAT_HEIGHT - 0.03, -0.02);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.05), frame);
+    back.position.set(0, SEAT_HEIGHT + 0.16, -0.17);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, SEAT_HEIGHT - 0.05, 8), mat(0x8a8f99));
+    post.position.set(0, (SEAT_HEIGHT - 0.05) / 2, -0.02);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.025, 14), mat(0x3a3e45));
+    foot.position.set(0, 0.012, -0.02);
+    for (const mesh of [seat, back, post, foot]) {
+      mesh.castShadow = true;
+      group.add(mesh);
+    }
+    return group;
+  };
+
+  const removePlaced = (view: PlacedView) => {
+    view.rig.root.removeFromParent();
+    view.chair?.traverse((object) => (object as THREE.Mesh).geometry?.dispose());
+  };
+
+  const placedActivity = (placement: OfficePlacement, data: OfficeSnapshot, seated: boolean): CharacterActivity => {
+    if (placement.activity !== "auto") return placement.activity as CharacterActivity;
+    const employee = placement.employee_id ? data.employees.find((item) => item.id === placement.employee_id) : undefined;
+    const state = employee?.state?.state ?? placement.employee_state ?? "IDLE";
+    return activityForState(state, { seated, moving: false });
+  };
+
+  const syncPlacements = (data: OfficeSnapshot) => {
+    if (!layout) return;
+    const list = data.placements ?? [];
+    const ids = new Set(list.map((item) => item.id));
+    for (const [id, view] of placed) {
+      if (!ids.has(id)) {
+        removePlaced(view);
+        placed.delete(id);
+      }
+    }
+    for (const placement of list) {
+      const character = getCharacter(placement.character_id);
+      if (!character) continue;
+      const seated = placement.posture === "sitting";
+      let view = placed.get(placement.id);
+      if (view && (view.characterId !== character.id || view.seated !== seated)) {
+        removePlaced(view);
+        view = undefined;
+      }
+      if (!view) {
+        const rig = makePerson(lookForCharacter(character.id), {
+          female: character.gender === "female",
+          seed: hashString(placement.id),
+          characterId: character.id,
+        });
+        rig.hit.userData.placementId = placement.id;
+        const chair = seated ? chairFor() : null;
+        if (chair) rig.root.add(chair);
+        for (const prop of rig.props) prop.visible = !seated;
+        if (rig.skirt) rig.skirt.rotation.x = seated ? -1.35 : 0;
+        // facing the camera, like everyone standing still in the office
+        rig.root.rotation.y = Math.PI / 4;
+        view = { id: placement.id, rig, chair, floor: 0, characterId: character.id, seated, activity: "idle", phase: Math.random() * Math.PI * 2, pose: null };
+        placed.set(placement.id, view);
+      }
+      const here = toLayout(data, layout, placement.x, placement.y);
+      view.floor = here.floor;
+      peopleGroups[here.floor]?.add(view.rig.root);
+      view.rig.root.position.set(here.x, 0, here.y);
+      view.activity = placedActivity(placement, data, seated);
+    }
+  };
+
+  const animatePlaced = (view: PlacedView, dt: number) => {
+    const rig = view.rig;
+    const target = targetPose({
+      activity: view.activity,
+      seated: view.seated,
+      t: time + view.phase,
+      walk: 0,
+      holding: rig.holding,
+      carryLeft: rig.carryLeft,
+    });
+    view.pose = applyPose(rig, target, view.pose, dt, 8);
+    rig.ring.visible = view.id === selectedPlacement;
+  };
+
   const animatePerson = (view: PersonView, dt: number) => {
     const rig = view.rig;
     let moving = false;
@@ -988,6 +1098,48 @@ function createEngine(
     return (hits[0]?.object.userData.employeeId as string | undefined) ?? null;
   };
 
+  const pickPlacement = () => {
+    const hits = raycaster.intersectObjects(
+      [...placed.values()]
+        .filter((view) => (mode === "stack" || view.floor === activeFloor) && view.rig.root.visible)
+        .map((view) => view.rig.hit),
+      false,
+    );
+    return (hits[0]?.object.userData.placementId as string | undefined) ?? null;
+  };
+
+  /** The backend room tile under the pointer (topmost floor whose slab it lands on), or null. */
+  const pickTile = () => {
+    if (!layout) return null;
+    const levels = mode === "stack" ? layout.floors.map((_, level) => level).reverse() : [activeFloor];
+    const hit = new THREE.Vector3();
+    for (const level of levels) {
+      const plan = layout.floors[level];
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY(level));
+      if (!raycaster.ray.intersectPlane(plane, hit)) continue;
+      if (hit.x < 0 || hit.z < 0 || hit.x > plan.width || hit.z > plan.height) continue;
+      return toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(hit.z));
+    }
+    return null;
+  };
+
+  // library characters dragged in from the Character Library panel
+  const onDragOver = (event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes(CHARACTER_DRAG_TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+  const onDrop = (event: DragEvent) => {
+    const characterId = event.dataTransfer?.getData(CHARACTER_DRAG_TYPE);
+    if (!characterId) return;
+    event.preventDefault();
+    setPointer(event);
+    const tile = pickTile();
+    if (tile) callbacks.current.onDropCharacter?.(characterId, tile.x + 0.5, tile.y + 0.5, tile.roomId);
+  };
+  host.addEventListener("dragover", onDragOver);
+  host.addEventListener("drop", onDrop);
+
   let dragging = false;
   let dragDistance = 0;
   let last = { x: 0, y: 0 };
@@ -1019,7 +1171,7 @@ function createEngine(
       return;
     }
     setPointer(event);
-    const id = pickPerson();
+    const id = pickPerson() ?? pickPlacement();
     if (id !== hovered) {
       hovered = id;
       canvas.style.cursor = id ? "pointer" : "grab";
@@ -1031,6 +1183,12 @@ function createEngine(
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     if (dragDistance > 5 || !layout) return;
     setPointer(event);
+    const placement = pickPlacement();
+    if (placement) {
+      selectedPlacement = placement;
+      callbacks.current.onSelectPlacement?.(placement);
+      return;
+    }
     const person = pickPerson();
     if (person) {
       const view = people.get(person);
@@ -1115,6 +1273,7 @@ function createEngine(
     }
     placeCamera();
     for (const view of people.values()) animatePerson(view, dt);
+    for (const view of placed.values()) animatePlaced(view, dt);
     screenTick += dt;
     if (screenTick > 0.25) {
       screenTick = 0;
@@ -1296,6 +1455,12 @@ function createEngine(
         }
       }
       syncPeople(data);
+      syncPlacements(data);
+    },
+    setPlacementSelection(placementId) {
+      selectedPlacement = placementId;
+      const view = placementId ? placed.get(placementId) : undefined;
+      if (view && mode !== "stack" && view.floor !== activeFloor) setFloor(view.floor);
     },
     setSelection(employeeId, roomId) {
       selectedEmployee = employeeId;
@@ -1333,11 +1498,15 @@ function createEngine(
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("wheel", onWheel);
+      host.removeEventListener("dragover", onDragOver);
+      host.removeEventListener("drop", onDrop);
       for (const view of people.values()) {
         view.skinned?.dispose();
         view.card.remove();
         view.badge.remove();
       }
+      for (const view of placed.values()) removePlaced(view);
+      placed.clear();
       for (const label of roomLabels) label.el.remove();
       for (const tag of floorTags) tag.el.remove();
       shaftMaterial.dispose();
@@ -1361,12 +1530,23 @@ function structuralKey(snapshot: OfficeSnapshot) {
   ].join("#");
 }
 
-export function Office3D({ snapshot, selectedEmployeeId, selectedRoomId, onSelectEmployee, onSelectRoom, onFloorClick, onUnsupported }: Props) {
+export function Office3D({
+  snapshot,
+  selectedEmployeeId,
+  selectedRoomId,
+  selectedPlacementId = null,
+  onSelectEmployee,
+  onSelectRoom,
+  onFloorClick,
+  onSelectPlacement,
+  onDropCharacter,
+  onUnsupported,
+}: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
   const structureRef = useRef<string>("");
-  const callbacks = useRef<Callbacks>({ onSelectEmployee, onSelectRoom, onFloorClick });
+  const callbacks = useRef<Callbacks>({ onSelectEmployee, onSelectRoom, onFloorClick, onSelectPlacement, onDropCharacter });
   const [floor, setFloor] = useState(1);
   const [mode, setMode] = useState<ViewMode>(() => {
     const saved = typeof window !== "undefined" ? window.localStorage.getItem(MODE_KEY) : null;
@@ -1377,8 +1557,8 @@ export function Office3D({ snapshot, selectedEmployeeId, selectedRoomId, onSelec
   const [floorNames, setFloorNames] = useState<{ name: string; count: number }[]>([]);
 
   useEffect(() => {
-    callbacks.current = { onSelectEmployee, onSelectRoom, onFloorClick };
-  }, [onSelectEmployee, onSelectRoom, onFloorClick]);
+    callbacks.current = { onSelectEmployee, onSelectRoom, onFloorClick, onSelectPlacement, onDropCharacter };
+  }, [onSelectEmployee, onSelectRoom, onFloorClick, onSelectPlacement, onDropCharacter]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -1430,6 +1610,10 @@ export function Office3D({ snapshot, selectedEmployeeId, selectedRoomId, onSelec
   useEffect(() => {
     engineRef.current?.setSelection(selectedEmployeeId, selectedRoomId);
   }, [selectedEmployeeId, selectedRoomId]);
+
+  useEffect(() => {
+    engineRef.current?.setPlacementSelection(selectedPlacementId);
+  }, [selectedPlacementId]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[radial-gradient(ellipse_at_top,#f8fafc_0%,#e2e8f0_55%,#cbd5e1_100%)]">

@@ -1002,8 +1002,9 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
     face.position.set(0, -0.01, 0.178);
     head.add(face);
     const drape = part(personGeometries.drape, cloth);
-    drape.position.set(0, 0.19, 0.0);
-    drape.scale.z = 0.82;
+    // ends at the upper chest, as in the PNGs, so the top and lanyard show below it
+    drape.scale.set(1, 0.66, 0.82);
+    drape.position.set(0, 0.325 - 0.27 * 0.33, 0.0);
     spine.add(drape);
   } else {
     for (const side of [-1, 1]) {

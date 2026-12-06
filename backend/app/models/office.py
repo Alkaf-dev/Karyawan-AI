@@ -169,6 +169,35 @@ class EmployeeAppearance(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     scale: Mapped[float] = mapped_column(Numeric(4, 2), default=1.0)
 
 
+class OfficeCharacterPlacement(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A library character placed in a room by the owner. Visual only: it may point at an
+    office employee (and so an agent) for display, but placing, moving or linking it never
+    creates, activates or changes an agent."""
+
+    __tablename__ = "office_character_placements"
+    __table_args__ = (
+        UniqueConstraint("employee_id", name="uq_office_placement_employee"),
+        Index("ix_office_placements_business_room", "business_id", "room_id"),
+    )
+
+    business_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    room_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("office_rooms.id", ondelete="CASCADE"), nullable=False
+    )
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("office_employees.id", ondelete="SET NULL"), nullable=True
+    )
+    character_id: Mapped[str] = mapped_column(String(8), nullable=False)
+    label: Mapped[str] = mapped_column(String(80), default="")
+    role: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    x: Mapped[float] = mapped_column(Numeric(8, 3), nullable=False)
+    y: Mapped[float] = mapped_column(Numeric(8, 3), nullable=False)
+    posture: Mapped[str] = mapped_column(String(12), default="standing")
+    activity: Mapped[str] = mapped_column(String(20), default="auto")
+
+
 class EmployeePosition(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "employee_positions"
     __table_args__ = (UniqueConstraint("employee_id", name="uq_employee_position"),)

@@ -124,7 +124,6 @@ export const HAIR_STYLES: Record<string, HairSpec> = {
   "m-19": menCut({ crown: 0.01, arch: 62, part: 48, sweep: -20 }),
   "m-20": menCut({ crown: -0.002, lock: 88, nape: 120 }),
   "f-07": longHair({ length: -0.4, front: 0.03, wave: 0.25 }),
-  "f-08": longHair({ length: -0.36, front: 0.0, cheek: 112, crown: 0.01, flare: 0.14 }),
   "f-10": longHair({ length: -0.42, front: 0.02, wave: 0.6, part: 22 }),
   "f-18": longHair({ length: -0.3, front: 0.01, wave: 0.3, cheek: 104, part: 34 }),
   "f-20": longHair({ length: -0.45, front: 0.03, wave: 0.7, cheek: 100 }),

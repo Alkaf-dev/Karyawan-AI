@@ -35,6 +35,9 @@ export type OfficeCharacterEntry = {
   animations: Record<AnimationSlot, { clip: string; folder: string }>;
 };
 
+/** Drag-and-drop payload type for a library character dragged from the Character Library panel. */
+export const CHARACTER_DRAG_TYPE = "application/x-office-character";
+
 export const CHARACTERS: readonly OfficeCharacterEntry[] = registry.characters as OfficeCharacterEntry[];
 
 export const CHARACTER_GENDERS: readonly CharacterGender[] = ["male", "female"];

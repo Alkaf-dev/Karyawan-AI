@@ -162,6 +162,28 @@ export type OfficeEvent = {
   created_at: string;
 };
 
+/**
+ * A library character the owner placed in a room. Visual only: a link to an employee lets it
+ * show that agent's name and state, but never creates, activates or changes the agent.
+ */
+export type OfficePlacement = {
+  id: string;
+  room_id: string;
+  character_id: string;
+  label: string;
+  role: string | null;
+  x: number;
+  y: number;
+  posture: "standing" | "sitting";
+  /** "auto" follows the linked employee's state (or stays idle when unlinked). */
+  activity: string;
+  employee_id: string | null;
+  employee_name: string | null;
+  agent_id: string | null;
+  agent_status: string | null;
+  employee_state: string | null;
+};
+
 export type OfficeSnapshot = {
   business_id: string;
   generated_at: string;
@@ -201,6 +223,7 @@ export type OfficeSnapshot = {
     config: Record<string, unknown>;
     is_active: boolean;
   }[];
+  placements?: OfficePlacement[];
   capabilities: Record<string, unknown>;
 };
 

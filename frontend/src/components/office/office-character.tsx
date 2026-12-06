@@ -44,8 +44,8 @@ export function OfficeCharacter({
 type PickerProps = {
   /** Currently worn character. */
   value: OfficeCharacterEntry | null;
-  /** The automatic pick for this employee, offered as "Otomatis". */
-  automatic: OfficeCharacterEntry;
+  /** The automatic pick for this employee, offered as "Otomatis"; leave out to offer none. */
+  automatic?: OfficeCharacterEntry;
   /** True when `value` is an explicit choice rather than the automatic one. */
   chosen: boolean;
   busy?: boolean;
@@ -98,22 +98,24 @@ export function CharacterPicker({ value, automatic, chosen, busy = false, onPick
       </div>
 
       <div className="grid max-h-[52vh] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4 md:grid-cols-5">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onPick(null)}
-          className={cn(
-            "relative flex flex-col items-center rounded-xl border p-2 text-center transition disabled:opacity-50",
-            !chosen ? "border-teal-400/60 bg-teal-400/10" : "border-white/10 bg-white/[0.03] hover:border-white/25",
-          )}
-        >
-          <div className="relative aspect-[2/3] w-full overflow-hidden">
-            <OfficeCharacter character={automatic} className="opacity-70" />
-            <Sparkles className="absolute right-1 top-1 size-3.5 text-teal-300" />
-          </div>
-          <span className="mt-1 text-[10px] font-semibold text-slate-200">Otomatis</span>
-          <span className="text-[9px] text-slate-500">sesuai role</span>
-        </button>
+        {automatic ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onPick(null)}
+            className={cn(
+              "relative flex flex-col items-center rounded-xl border p-2 text-center transition disabled:opacity-50",
+              !chosen ? "border-teal-400/60 bg-teal-400/10" : "border-white/10 bg-white/[0.03] hover:border-white/25",
+            )}
+          >
+            <div className="relative aspect-[2/3] w-full overflow-hidden">
+              <OfficeCharacter character={automatic} className="opacity-70" />
+              <Sparkles className="absolute right-1 top-1 size-3.5 text-teal-300" />
+            </div>
+            <span className="mt-1 text-[10px] font-semibold text-slate-200">Otomatis</span>
+            <span className="text-[9px] text-slate-500">sesuai role</span>
+          </button>
+        ) : null}
         {list.map((character) => {
           const active = chosen && value?.id === character.id;
           return (

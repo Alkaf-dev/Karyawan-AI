@@ -30,6 +30,9 @@ from app.schemas.office import (
     OfficeMeetingCreate,
     OfficeMeetingOut,
     OfficeMoveIn,
+    OfficePlacementIn,
+    OfficePlacementOut,
+    OfficePlacementPatch,
     OfficeSnapshotOut,
 )
 from app.services.office import (
@@ -44,6 +47,7 @@ from app.services.office import (
     set_employee_appearance,
     set_employee_status,
 )
+from app.services.office_placements import create_placement, delete_placement, update_placement
 from app.services.office_events import (
     event_to_dict,
     list_events,
@@ -148,6 +152,44 @@ def update_employee_appearance(
         sprite_key=payload.sprite_key,
     )
     return MessageResponse(message=f"{employee.display_name} now wears {payload.sprite_key}")
+
+
+@router.post(
+    "/businesses/{business_id}/office/placements",
+    response_model=OfficePlacementOut,
+    status_code=201,
+)
+def place_character(business_id: uuid.UUID, payload: OfficePlacementIn, db: DB, user: CurrentUser):
+    """Place a library character in a room. Visual only: no agent is created or activated."""
+    require_business_access(db, user, business_id, minimum_role="manager")
+    return create_placement(db, business_id=business_id, data=payload.model_dump())
+
+
+@router.patch(
+    "/businesses/{business_id}/office/placements/{placement_id}",
+    response_model=OfficePlacementOut,
+)
+def change_placed_character(
+    business_id: uuid.UUID,
+    placement_id: uuid.UUID,
+    payload: OfficePlacementPatch,
+    db: DB,
+    user: CurrentUser,
+):
+    """Move, swap, sit/stand, set role or activity, link or unlink: only the fields sent change."""
+    require_business_access(db, user, business_id, minimum_role="manager")
+    changes = payload.model_dump(include=payload.model_fields_set)
+    return update_placement(db, business_id=business_id, placement_id=placement_id, changes=changes)
+
+
+@router.delete(
+    "/businesses/{business_id}/office/placements/{placement_id}",
+    response_model=MessageResponse,
+)
+def remove_placed_character(business_id: uuid.UUID, placement_id: uuid.UUID, db: DB, user: CurrentUser):
+    require_business_access(db, user, business_id, minimum_role="manager")
+    delete_placement(db, business_id=business_id, placement_id=placement_id)
+    return MessageResponse(message="Character removed from the office")
 
 
 @router.post("/businesses/{business_id}/office/employees/{employee_id}/move")

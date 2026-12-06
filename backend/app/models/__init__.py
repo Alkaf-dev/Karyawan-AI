@@ -112,6 +112,7 @@ from app.models.office import (
     OfficeObject,
     OfficeRoom,
     OfficeScenario,
+    OfficeCharacterPlacement,
     OfficeTile,
 )
 
@@ -210,6 +211,7 @@ __all__ = [
     "OfficeMeeting",
     "OfficeMeetingParticipant",
     "OfficeScenario",
+    "OfficeCharacterPlacement",
     "Plan",
     "Subscription",
     "Order",
