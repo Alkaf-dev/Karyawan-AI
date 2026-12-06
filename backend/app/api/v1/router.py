@@ -14,6 +14,7 @@ from app.api.v1 import (
     office,
     render_agent,
     research,
+    shorts,
     social,
     tasks,
     users,
@@ -39,4 +40,5 @@ api_router.include_router(ai.router)
 api_router.include_router(notifications.router)
 api_router.include_router(office.router)
 api_router.include_router(render_agent.router)
+api_router.include_router(shorts.router)
 api_router.include_router(billing.router)

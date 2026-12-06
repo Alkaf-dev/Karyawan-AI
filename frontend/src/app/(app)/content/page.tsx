@@ -17,6 +17,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { LocalRenderPanel } from "@/components/local-render-panel";
+import { ShortsPanel } from "@/components/shorts-panel";
 import { useBusiness, useToast } from "@/components/providers";
 import {
   Badge,
@@ -811,6 +812,13 @@ export default function ContentPage() {
               </section>
 
               {workspaceId ? <LocalRenderPanel projectId={workspaceId} /> : null}
+
+              {workspaceId ? (
+                <ShortsPanel
+                  projectId={workspaceId}
+                  hasVideo={(assets.data ?? []).some((asset) => asset.asset_type === "video")}
+                />
+              ) : null}
 
               <section>
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-300">

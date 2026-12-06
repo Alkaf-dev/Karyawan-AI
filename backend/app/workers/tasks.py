@@ -152,6 +152,17 @@ def assemble_local_render(project_id: str, aspect_ratio: str = "16:9"):
         db.close()
 
 
+@celery_app.task(name="karyawan.render_shorts")
+def render_shorts(project_id: str):
+    from app.services.shorts import ShortsService
+
+    db = SessionLocal()
+    try:
+        return {"project_id": project_id, "rendered": ShortsService(db).render_pending(uuid.UUID(project_id))}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="karyawan.local_render_watchdog")
 def local_render_watchdog():
     from app.services.local_render import LocalRenderService

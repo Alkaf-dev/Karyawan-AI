@@ -476,42 +476,54 @@ class MediaService:
         output = Path(tempfile.gettempdir()) / f"karyawan-{uuid.uuid4().hex[:8]}-{output_name}"
         with tempfile.TemporaryDirectory(prefix="karyawan-scenes-") as tmp:
             folder = Path(tmp)
-            clips: list[Path] = []
-            # One small encode per scene keeps memory flat no matter how many scenes a video has.
-            for index, scene in enumerate(scenes):
-                image, seconds = scene[0], scene[1]
-                animated = scene[2] if len(scene) > 2 else None
-                clip = folder / f"scene{index:03d}.mp4"
-                motion_seconds = 0.0
-                if animated and animated.exists():
-                    motion_seconds = min(probe_duration_seconds(animated) or 5.0, seconds)
-                still_seconds = seconds - motion_seconds
-                if motion_seconds and still_seconds >= 1.0:
-                    # pull out to the whole picture, then the clip animated from it carries on
-                    self._run_ffmpeg(
-                        self.scene_command(
-                            image, still_seconds, index, clip, width=width, height=height, motion=1, fade_out=False
-                        ),
-                        clip,
-                        timeout=900,
-                    )
-                    clips.append(clip)
-                    clip = folder / f"scene{index:03d}b.mp4"
-                elif motion_seconds:
-                    motion_seconds = seconds
-                if motion_seconds:
-                    self._run_ffmpeg(
-                        self.clip_command(animated, motion_seconds, clip, width=width, height=height), clip, timeout=900
-                    )
-                else:
-                    self._run_ffmpeg(
-                        self.scene_command(image, seconds, index, clip, width=width, height=height), clip, timeout=900
-                    )
-                clips.append(clip)
+            clips = self.render_scene_clips(scenes, folder, width=width, height=height)
             listing = folder / "clips.txt"
             listing.write_text("\n".join(f"file '{clip.as_posix()}'" for clip in clips), encoding="utf-8")
             self._run_ffmpeg(self.concat_command(listing, audio_path, output), output, timeout=900)
         return output
+
+    def render_scene_clips(
+        self,
+        scenes: list[tuple[Path, float]] | list[tuple[Path, float, Path | None]],
+        folder: Path,
+        *,
+        width: int,
+        height: int,
+    ) -> list[Path]:
+        """Each scene as silent clip files in `folder`, ready to concatenate in order."""
+        clips: list[Path] = []
+        # One small encode per scene keeps memory flat no matter how many scenes a video has.
+        for index, scene in enumerate(scenes):
+            image, seconds = scene[0], scene[1]
+            animated = scene[2] if len(scene) > 2 else None
+            clip = folder / f"scene{index:03d}.mp4"
+            motion_seconds = 0.0
+            if animated and animated.exists():
+                motion_seconds = min(probe_duration_seconds(animated) or 5.0, seconds)
+            still_seconds = seconds - motion_seconds
+            if motion_seconds and still_seconds >= 1.0:
+                # pull out to the whole picture, then the clip animated from it carries on
+                self._run_ffmpeg(
+                    self.scene_command(
+                        image, still_seconds, index, clip, width=width, height=height, motion=1, fade_out=False
+                    ),
+                    clip,
+                    timeout=900,
+                )
+                clips.append(clip)
+                clip = folder / f"scene{index:03d}b.mp4"
+            elif motion_seconds:
+                motion_seconds = seconds
+            if motion_seconds:
+                self._run_ffmpeg(
+                    self.clip_command(animated, motion_seconds, clip, width=width, height=height), clip, timeout=900
+                )
+            else:
+                self._run_ffmpeg(
+                    self.scene_command(image, seconds, index, clip, width=width, height=height), clip, timeout=900
+                )
+            clips.append(clip)
+        return clips
 
     def _run_ffmpeg(self, command: list[str], expected: Path, timeout: int) -> None:
         try:
