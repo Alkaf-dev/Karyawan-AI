@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     image_model: str = "gpt-image-1"
     tts_provider: str = "openai"
     tts_model: str = "gpt-4o-mini-tts"
+    tts_voice: str = "onyx"
+    # Style guidance for models that accept it (gpt-4o-mini-tts); ignored by tts-1.
+    tts_instructions: str = (
+        "Bacakan dalam bahasa Indonesia yang baku dan alami, dengan gaya narator film dokumenter sejarah: "
+        "tenang, jelas, berwibawa, tempo sedang, dengan jeda wajar di akhir kalimat."
+    )
     video_provider: str = ""
 
     ffmpeg_binary: str = "ffmpeg"

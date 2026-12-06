@@ -50,6 +50,23 @@ BANNED_CLAIM_PATTERNS = [
 
 PLACEHOLDER_PATTERNS = [r"lorem ipsum", r"\[insert[^\]]*\]", r"\bTODO\b", r"\bTBD\b", r"as an ai language model"]
 
+# Production notes that belong to the editor, never to the narrator.
+_DIRECTION_LINE = re.compile(r"^\s*(\[(VISUAL|B-?ROLL|SFX|MUSIC|MUSIK|SCENE|ADEGAN)[^\]]*\]|#{1,6}\s)", re.IGNORECASE)
+_INLINE_MARKERS = re.compile(r"\[(SOURCE NEEDED|DIPERDEBATKAN|VISUAL[^\]]*)\]", re.IGNORECASE)
+
+
+def narration_text(hook: str, body: str, cta: str) -> str:
+    """Spoken narration only: drop headings and [VISUAL]-style direction lines and markdown emphasis."""
+    kept: list[str] = []
+    for line in f"{hook}\n\n{body}\n\n{cta}".splitlines():
+        if _DIRECTION_LINE.match(line):
+            continue
+        line = _INLINE_MARKERS.sub("", line)
+        line = re.sub(r"[*_`>]+", "", line).strip()
+        kept.append(line)
+    text = "\n".join(kept)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
 
 class ContentFactory:
     def __init__(self, db: Session):
@@ -582,7 +599,7 @@ class ContentFactory:
             )
             if not script:
                 raise ValidationError("No script exists. Generate a script before voice-over.")
-            text = f"{script.hook}\n{script.body}\n{script.cta}"
+            text = narration_text(script.hook, script.body, script.cta)
         media = MediaService(self.db)
         url, path = media.synthesize_speech(text, business_id=business.id, filename_prefix="narration")
         duration = probe_duration_seconds(path)

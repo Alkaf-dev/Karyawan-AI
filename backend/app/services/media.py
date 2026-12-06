@@ -30,6 +30,61 @@ def ffprobe_available() -> bool:
     return shutil.which("ffprobe") is not None
 
 
+TTS_MAX_CHARS = 4000  # OpenAI /audio/speech rejects inputs above 4096 characters.
+
+
+def split_for_tts(text: str, limit: int = TTS_MAX_CHARS) -> list[str]:
+    """Split narration into request-sized chunks on paragraph/sentence boundaries."""
+    sentences: list[str] = []
+    for paragraph in re.split(r"\n\s*\n", text.strip()):
+        paragraph = " ".join(paragraph.split())
+        if paragraph:
+            sentences.extend(s for s in re.split(r"(?<=[.!?])\s+", paragraph) if s)
+    chunks: list[str] = []
+    current = ""
+    for sentence in sentences:
+        while len(sentence) > limit:  # pathological sentence: hard split on a space
+            cut = sentence.rfind(" ", 0, limit)
+            cut = cut if cut > 0 else limit
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(sentence[:cut].strip())
+            sentence = sentence[cut:].strip()
+        candidate = f"{current} {sentence}".strip()
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = sentence
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def join_mp3_parts(parts: list[bytes]) -> bytes:
+    """Losslessly concatenate MP3 parts with FFmpeg's concat demuxer."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        listing = folder / "parts.txt"
+        lines = []
+        for index, data in enumerate(parts):
+            part = folder / f"part{index:03d}.mp3"
+            part.write_bytes(data)
+            lines.append(f"file '{part.as_posix()}'")
+        listing.write_text("\n".join(lines), encoding="utf-8")
+        output = folder / "joined.mp3"
+        result = subprocess.run(
+            [settings.ffmpeg_binary, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
+             "-i", str(listing), "-c", "copy", str(output)],
+            capture_output=True,
+            timeout=300,
+        )
+        if result.returncode != 0 or not output.exists():
+            raise ExternalServiceError(f"Joining narration parts failed: {result.stderr.decode()[:300]}")
+        return output.read_bytes()
+
+
 def probe_duration_seconds(path: Path) -> float | None:
     if not ffprobe_available():
         return None
@@ -126,7 +181,12 @@ class MediaService:
 
     # --------------------------------------------------------------------- tts
     def synthesize_speech(
-        self, text: str, *, business_id: uuid.UUID, voice: str = "alloy", filename_prefix: str = "narration"
+        self,
+        text: str,
+        *,
+        business_id: uuid.UUID,
+        voice: str | None = None,
+        filename_prefix: str = "narration",
     ) -> tuple[str, Path]:
         provider = settings.tts_provider.lower()
         if provider != "openai":
@@ -140,39 +200,61 @@ class MediaService:
                 "OpenAI is not configured; voice generation is unavailable.",
                 details={"status": "awaiting_credentials"},
             )
-        estimated = (Decimal(len(text)) * Decimal("0.000015")).quantize(Decimal("0.000001"))
+        chunks = split_for_tts(text)
+        if not chunks:
+            raise ExternalServiceError("Voice generation needs non-empty narration text.")
+        if len(chunks) > 1 and not ffmpeg_available():
+            raise MediaToolNotConfiguredError(
+                "Narration is longer than one TTS request; FFmpeg is required to join the parts.",
+                details={"status": "not_configured", "parts": len(chunks)},
+            )
+        estimated = (Decimal(sum(len(c) for c in chunks)) * Decimal("0.000015")).quantize(Decimal("0.000001"))
         if estimated <= 0:
             estimated = Decimal("0.000001")
         budget = BudgetService(self.db)
+        # Check the whole narration up front so a budget stop never leaves half-paid audio behind.
         budget.check_can_spend(business_id, estimated)
+
+        payload_base = {"model": settings.tts_model, "voice": voice or settings.tts_voice}
+        if settings.tts_instructions.strip() and "gpt-4o" in settings.tts_model:
+            payload_base["instructions"] = settings.tts_instructions.strip()
+        parts: list[bytes] = []
         try:
             with httpx.Client(timeout=240) as client:
-                response = client.post(
-                    f"{settings.openai_base_url.rstrip('/')}/audio/speech",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={"model": settings.tts_model, "voice": voice, "input": text[:8000]},
-                )
-            if response.status_code >= 400:
-                raise ExternalServiceError(
-                    f"Voice generation failed ({response.status_code}): {response.text[:400]}"
-                )
+                for chunk in chunks:
+                    response = client.post(
+                        f"{settings.openai_base_url.rstrip('/')}/audio/speech",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json={**payload_base, "input": chunk},
+                    )
+                    if response.status_code >= 400:
+                        raise ExternalServiceError(
+                            f"Voice generation failed ({response.status_code}): {response.text[:400]}"
+                        )
+                    parts.append(response.content)
         except httpx.HTTPError as exc:
             raise ExternalServiceError(f"Voice generation request failed: {exc}") from exc
-        url, path = self.storage.save_bytes(response.content, f"{filename_prefix}.mp3", subdir="audio")
-        budget.record_ai_spend(business_id, estimated, reason="voice_generation")
-        self.db.add(
-            AIUsageLog(
-                business_id=business_id,
-                provider="openai",
-                model=settings.tts_model,
-                request_type="tts",
-                cost_usd=estimated,
-                status="success",
-                created_at=datetime.now(timezone.utc),
-            )
-        )
-        self.db.commit()
-        return url, path
+        finally:
+            # Charge for what was actually synthesized, even if a later part failed.
+            done_chars = sum(len(c) for c in chunks[: len(parts)])
+            if done_chars:
+                spent = (Decimal(done_chars) * Decimal("0.000015")).quantize(Decimal("0.000001"))
+                budget.record_ai_spend(business_id, spent, reason="voice_generation")
+                self.db.add(
+                    AIUsageLog(
+                        business_id=business_id,
+                        provider="openai",
+                        model=settings.tts_model,
+                        request_type="tts",
+                        cost_usd=spent,
+                        status="success" if len(parts) == len(chunks) else "partial",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+                self.db.commit()
+
+        audio = parts[0] if len(parts) == 1 else join_mp3_parts(parts)
+        return self.storage.save_bytes(audio, f"{filename_prefix}.mp3", subdir="audio")
 
     # ---------------------------------------------------------------- subtitles
     @staticmethod
