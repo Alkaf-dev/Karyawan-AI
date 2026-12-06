@@ -65,6 +65,7 @@ const STATE_COLORS: Record<string, string> = {
   DEVELOPING: "#06b6d4",
   IN_MEETING: "#a855f7",
   WAITING_APPROVAL: "#f59e0b",
+  REPORTING: "#14b8a6",
   ERROR: "#ef4444",
   PAUSED: "#64748b",
 };
@@ -85,6 +86,7 @@ const STATE_LABELS: Record<string, string> = {
   DEVELOPING: "Mengembangkan",
   IN_MEETING: "Sedang rapat",
   WAITING_APPROVAL: "Menunggu persetujuan",
+  REPORTING: "Melapor ke CEO",
   ERROR: "Butuh bantuan",
   PAUSED: "Dijeda",
 };
@@ -104,6 +106,7 @@ const STATE_EMOJI: Record<string, string> = {
   DEVELOPING: "💻",
   IN_MEETING: "💬",
   WAITING_APPROVAL: "⏳",
+  REPORTING: "📋",
   ERROR: "⚠️",
 };
 
@@ -159,7 +162,26 @@ type PersonView = {
   skinned: SkinnedFigure | null;
   /** Eased joint values of the procedural figure, blending between activity poses. */
   pose: Pose | null;
+  /** Where the employee belongs: their chair, or the spot the backend sent them to. */
+  home: FloorPoint | null;
+  /** A walk to the CEO's desk to hand in a finished task's report, and back. Presentation only. */
+  visit: ReportVisit | null;
 };
+
+type ReportVisit = {
+  phase: "going" | "there" | "back";
+  spot: FloorPoint;
+  /** Heading that faces the CEO while reporting. */
+  face: number;
+  /** Time (ms) to head back: a while after arriving, never past the backend's window. */
+  leaveAt: number;
+  /** Latest time (ms) the visit may last, from when the report state started. */
+  deadline: number;
+};
+
+/** How long an employee stands at the CEO's desk reporting, and the backend's window for it. */
+const REPORT_STAY_MS = 8_000;
+const REPORT_WINDOW_MS = 90_000;
 
 /**
  * "stack": every floor at once, lifted apart like a cut-away building; "detail": one whole floor;
@@ -755,6 +777,94 @@ function createEngine(
       });
   };
 
+  /**
+   * Where a reporter stands: the nearest free tile beside or in front of the CEO's desk (never on
+   * furniture or another desk), one per reporter so they don't stand inside each other, inside the
+   * CEO's room. Faces the CEO.
+   */
+  const reportSpot = (data: OfficeSnapshot, reporterId: string): { spot: FloorPoint; face: number } | null => {
+    if (!layout) return null;
+    const ceo = data.employees.find((item) => item.role_key === "ceo");
+    if (!ceo || ceo.id === reporterId) return null;
+    const seat = ceo.workstation_id ? seats.get(ceo.workstation_id) : undefined;
+    const ceoAt = seat ?? (ceo.position ? toLayout(data, layout, ceo.position.x, ceo.position.y) : null);
+    if (!ceoAt) return null;
+    const room = ceo.room_id ? layout.rooms.get(ceo.room_id) : undefined;
+    const tile = (x: number, y: number) => `${Math.floor(x)},${Math.floor(y)}`;
+    const blocked = new Set<string>();
+    for (const obj of data.objects) {
+      for (let dx = 0; dx < obj.width; dx += 1) {
+        for (let dy = 0; dy < obj.height; dy += 1) {
+          const at = toLayout(data, layout, obj.x + dx + 0.5, obj.y + dy + 0.5);
+          if (at.floor === ceoAt.floor) blocked.add(tile(at.x, at.y));
+        }
+      }
+    }
+    for (const station of data.workstations) {
+      const at = toLayout(data, layout, station.x + 0.5, station.y + 0.5);
+      if (at.floor === ceoAt.floor) blocked.add(tile(at.x, at.y));
+    }
+    for (const other of people.values()) {
+      if (other.id !== reporterId && other.visit && other.visit.phase !== "back") blocked.add(tile(other.visit.spot.x, other.visit.spot.y));
+    }
+    const cx = Math.floor(ceoAt.x);
+    const cy = Math.floor(ceoAt.y);
+    let best: { x: number; y: number; score: number } | null = null;
+    for (let dx = -2; dx <= 2; dx += 1) {
+      for (let dy = -1; dy <= 2; dy += 1) {
+        const x = cx + dx;
+        const y = cy + dy;
+        if (blocked.has(`${x},${y}`)) continue;
+        // inside the room, off the wall tiles along its edge
+        if (room && (x < room.x + 1 || y < room.y + 1 || x > room.x + room.width - 2 || y > room.y + room.height - 2)) continue;
+        // close to the CEO, preferably in front (toward the camera) rather than behind the desk
+        const score = Math.hypot(dx, dy) + (dy < 1 ? 0.8 : 0);
+        if (!best || score < best.score) best = { x: x + 0.5, y: y + 0.5, score };
+      }
+    }
+    if (!best) return null;
+    return { spot: { floor: ceoAt.floor, x: best.x, y: best.y }, face: Math.atan2(ceoAt.x - best.x, ceoAt.y - best.y) };
+  };
+
+  /** Start, keep or end the walk to the CEO's desk from the employee's REPORTING state. */
+  const syncVisit = (view: PersonView, employee: OfficeEmployee, data: OfficeSnapshot) => {
+    if (!layout) return;
+    const since = Date.parse(employee.state?.updated_at ?? "");
+    const age = Number.isNaN(since) ? 0 : Math.max(0, Date.now() - since);
+    const reporting = view.state === "REPORTING" && age < REPORT_WINDOW_MS;
+    if (reporting && !view.visit) {
+      const place = reportSpot(data, view.id);
+      if (!place) return;
+      const deadline = Date.now() + (REPORT_WINDOW_MS - age);
+      view.visit = { phase: "going", spot: place.spot, face: place.face, leaveAt: deadline, deadline };
+      view.legs = planRoute(layout, { floor: view.floor, x: view.pos.x, y: view.pos.y }, place.spot);
+    } else if (!reporting && view.visit && view.visit.phase !== "back") {
+      returnHome(view);
+    }
+  };
+
+  const returnHome = (view: PersonView) => {
+    if (!layout || !view.visit) return;
+    view.visit.phase = "back";
+    view.legs = view.home ? planRoute(layout, { floor: view.floor, x: view.pos.x, y: view.pos.y }, view.home) : [];
+  };
+
+  /** Per frame: arrive, report a while, then head back. */
+  const stepVisit = (view: PersonView) => {
+    const visit = view.visit;
+    if (!visit) return;
+    const arrived = view.legs.length === 0 && view.liftTimer <= 0;
+    const now = Date.now();
+    if (visit.phase === "going" && arrived) {
+      visit.phase = "there";
+      visit.leaveAt = Math.min(now + REPORT_STAY_MS, visit.deadline);
+    } else if (visit.phase === "there" && now >= visit.leaveAt) {
+      returnHome(view);
+    } else if (visit.phase === "back" && arrived) {
+      view.visit = null;
+    }
+  };
+
   const syncPeople = (data: OfficeSnapshot) => {
     if (!layout) return;
     const ids = new Set(data.employees.map((employee) => employee.id));
@@ -804,6 +914,8 @@ function createEngine(
           characterId: character.id,
           skinned: null,
           pose: null,
+          home: null,
+          visit: null,
         };
         people.set(employee.id, view);
         attach(view, here.floor);
@@ -815,16 +927,18 @@ function createEngine(
         const first = view.target === null;
         view.target = { x: tx, y: ty };
         const goal: FloorPoint = toSeat(employee.workstation_id, toLayout(data, layout, tx, ty));
+        view.home = goal;
         if (first && !position?.is_moving) {
           attach(view, goal.floor);
           view.pos = { x: goal.x, y: goal.y };
           view.legs = [];
-        } else {
+        } else if (!view.visit) {
           view.legs = planRoute(layout, { floor: view.floor, x: view.pos.x, y: view.pos.y }, goal);
         }
       }
       view.workstationId = employee.workstation_id;
       view.state = employee.state?.state || "IDLE";
+      syncVisit(view, employee, data);
       fillCard(view, employee);
     }
     paintScreens();
@@ -881,7 +995,9 @@ function createEngine(
   const placedActivity = (placement: OfficePlacement, data: OfficeSnapshot, seated: boolean): CharacterActivity => {
     if (placement.activity !== "auto") return placement.activity as CharacterActivity;
     const employee = placement.employee_id ? data.employees.find((item) => item.id === placement.employee_id) : undefined;
-    const state = employee?.state?.state ?? placement.employee_state ?? "IDLE";
+    const raw = employee?.state?.state ?? placement.employee_state ?? "IDLE";
+    // a placed figure stays where it was put: the report walk belongs to the employee's own figure
+    const state = raw === "REPORTING" ? "IDLE" : raw;
     return activityForState(state, { seated, moving: false });
   };
 
@@ -945,6 +1061,7 @@ function createEngine(
   const animatePerson = (view: PersonView, dt: number) => {
     const rig = view.rig;
     let moving = false;
+    stepVisit(view);
     if (view.liftTimer > 0) {
       view.liftTimer -= dt;
       rig.root.visible = false;
@@ -993,8 +1110,12 @@ function createEngine(
     const t = time + view.phase;
     rig.root.position.set(view.pos.x, 0, view.pos.y);
     let heading = view.heading;
+    const reportingNow = view.visit?.phase === "there";
     if (seated) heading = 0; // desks face the camera
+    else if (reportingNow) heading = view.visit!.face; // facing the CEO while handing in the report
     else if (!moving) heading = Math.PI / 4; // standing still: turn toward the camera to show the outfit
+    // the report pose only at the CEO's desk; on the way and back at the desk it reads as idle
+    const shownState = view.state === "REPORTING" && !reportingNow ? "IDLE" : view.state;
     // smooth turn
     const current = rig.root.rotation.y;
     let delta = heading - current;
@@ -1004,7 +1125,7 @@ function createEngine(
 
     if (view.skinned) {
       const figure = view.skinned;
-      figure.setActivity(activityForState(view.state, { seated, moving }));
+      figure.setActivity(activityForState(shownState, { seated, moving }));
       figure.setWalkRate(WALK_SPEED / MODEL_STRIDE_SPEED);
       // sit on the chair: lift the clip's hips to the seat
       figure.object.position.y = seated ? SEAT_HEIGHT + 0.04 - figure.sitHipHeight : 0;
@@ -1018,7 +1139,7 @@ function createEngine(
     if (rig.skirt) rig.skirt.rotation.x = seated ? -1.35 : 0;
     if (seated) rig.root.position.z = view.pos.y + 0.02;
     if (moving) view.walk += dt * 9;
-    const activity = activityForState(view.state, { seated, moving });
+    const activity = activityForState(shownState, { seated, moving });
     const target = targetPose({ activity, seated, t, walk: view.walk, holding: rig.holding, carryLeft: rig.carryLeft, thinking: view.state === "THINKING" });
     // a fast follow while walking keeps the stride crisp; other activities blend softly
     view.pose = applyPose(rig, target, view.pose, dt, moving ? 24 : 8);

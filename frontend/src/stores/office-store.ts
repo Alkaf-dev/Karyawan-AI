@@ -57,7 +57,10 @@ const TERMINAL = new Set([
   "publishing.failed",
 ]);
 
-function mergeState(employee: OfficeEmployee, event: OfficeEvent): OfficeEmployee {
+/** Roles that sit in the CEO room and so do not walk there to report (mirrors the backend). */
+const REPORTING_EXEMPT = new Set(["ceo", "coo"]);
+
+function mergeState(employee: OfficeEmployee, event: OfficeEvent, hasCeo: boolean): OfficeEmployee {
   const payload = event.payload;
   const title = String(payload.title || payload.activity || employee.state?.activity || "");
   const taskType = String(payload.task_type || employee.current_task?.task_type || "");
@@ -93,9 +96,11 @@ function mergeState(employee: OfficeEmployee, event: OfficeEvent): OfficeEmploye
     state.progress =
       typeof payload.progress === "number" ? Math.round(payload.progress) : state.progress;
   } else if (event.event_type === "agent.task.completed") {
+    // done: walk to the CEO's desk to hand in the report (the backend times the visit out)
+    const reports = hasCeo && !REPORTING_EXEMPT.has(employee.role_key);
     state.previous_state = state.state;
-    state.state = "IDLE";
-    state.activity = "Task complete";
+    state.state = reports ? "REPORTING" : "IDLE";
+    state.activity = reports ? (title ? `Reporting to the CEO: ${title}` : "Reporting to the CEO") : "Task complete";
     state.progress = 100;
     state.detail = title;
   } else if (event.event_type === "agent.task.failed") {
@@ -242,8 +247,9 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     const snapshot = state.snapshot;
     let employees = snapshot?.employees ?? [];
     if (snapshot && event.agent_id) {
+      const hasCeo = employees.some((employee) => employee.role_key === "ceo");
       employees = employees.map((employee) =>
-        employee.agent_id === event.agent_id ? mergeState(employee, event) : employee,
+        employee.agent_id === event.agent_id ? mergeState(employee, event, hasCeo) : employee,
       );
     }
     let meetings = snapshot?.meetings ?? [];

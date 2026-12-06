@@ -73,6 +73,7 @@ const STATE_DOT: Record<string, string> = {
   DEVELOPING: "bg-cyan-300",
   IN_MEETING: "bg-purple-300",
   WAITING_APPROVAL: "bg-amber-300",
+  REPORTING: "bg-teal-300",
   ERROR: "bg-rose-400",
   PAUSED: "bg-slate-500",
 };

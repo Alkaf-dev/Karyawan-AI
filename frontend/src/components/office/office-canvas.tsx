@@ -44,6 +44,7 @@ const STATE_COLORS: Record<string, number> = {
   DEVELOPING: 0x22d3ee,
   IN_MEETING: 0xc084fc,
   WAITING_APPROVAL: 0xf59e0b,
+  REPORTING: 0x2dd4bf,
   ERROR: 0xfb7185,
   PAUSED: 0x64748b,
 };

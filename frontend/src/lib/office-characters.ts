@@ -180,6 +180,8 @@ export function activityForState(state: string | null | undefined, place: { seat
   const value = (state ?? "IDLE").toUpperCase();
   if (value === "IN_MEETING") return "meeting";
   if (value === "COLLABORATING") return "talking";
+  // at the CEO's desk handing in the report
+  if (value === "REPORTING") return "talking";
   // no state is called presenting yet: recording (in the studio) is the closest, standing up
   if (value === "PRESENTING" || value === "RECORDING") return place.seated ? "talking" : "presenting";
   if (TYPING_STATES.has(value)) return place.seated ? "typing" : "working";

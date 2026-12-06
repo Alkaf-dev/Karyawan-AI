@@ -433,6 +433,21 @@ APPEARANCE_PALETTES: list[dict[str, str]] = [
 ]
 
 
+#: After finishing a task an employee walks to the CEO's desk to hand in the report, then returns.
+#: The state lasts this long at most (the 3D view times the walk itself); a new task replaces it.
+REPORTING_STATE = "REPORTING"
+REPORTING_SECONDS = 90
+#: Leadership in the CEO room does not report to itself.
+REPORTING_EXEMPT_ROLES = {"ceo", "coo"}
+
+
+def _reporting_fresh(row: "EmployeeState") -> bool:
+    if row.state != REPORTING_STATE or not row.updated_at:
+        return False
+    updated = row.updated_at if row.updated_at.tzinfo else row.updated_at.replace(tzinfo=timezone.utc)
+    return (_utcnow() - updated).total_seconds() < REPORTING_SECONDS
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1060,7 +1075,9 @@ def build_snapshot(db: Session, business_id: uuid.UUID, *, event_limit: int = 20
             state_row = EmployeeState(employee_id=employee.id, state="IDLE")
             db.add(state_row)
             dirty = True
-        if state_row.state not in {"IN_MEETING"} and (
+        # a fresh report visit stands until it times out, unless new work comes in
+        keep_report = active_state == "IDLE" and _reporting_fresh(state_row)
+        if state_row.state not in {"IN_MEETING"} and not keep_report and (
             state_row.state != active_state
             or state_row.activity != activity[:300]
             or state_row.task_id != (task.id if task else None)
@@ -1865,6 +1882,18 @@ def expand_office(
     return room, build_snapshot(db, business_id)
 
 
+def _business_has_ceo(db: Session, business_id: uuid.UUID) -> bool:
+    return (
+        db.scalar(
+            select(OfficeEmployee.id)
+            .join(AIAgent, AIAgent.id == OfficeEmployee.agent_id)
+            .where(OfficeEmployee.business_id == business_id, AIAgent.role_key == "ceo")
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def update_employee_state_for_event(
     db: Session,
     *,
@@ -1903,13 +1932,20 @@ def update_employee_state_for_event(
             progress=payload.get("progress"),
         )
     elif event_type == "agent.task.completed":
+        title = str(payload.get("title") or "")
+        agent = db.get(AIAgent, agent_id)
+        reports = (
+            agent is not None
+            and agent.role_key not in REPORTING_EXEMPT_ROLES
+            and _business_has_ceo(db, business_id)
+        )
         _apply_state(
             db,
             employee,
-            state="IDLE",
-            activity="Task complete",
+            state=REPORTING_STATE if reports else "IDLE",
+            activity=(f"Reporting to the CEO: {title}" if title else "Reporting to the CEO") if reports else "Task complete",
             task_id=task_id,
-            detail=str(payload.get("title") or "")[:1000],
+            detail=title[:1000],
         )
     elif event_type == "agent.task.failed":
         _apply_state(

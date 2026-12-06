@@ -348,3 +348,59 @@ def test_office_placement_is_tenant_scoped(client, business, owner_headers, othe
         headers=other_user["headers"],
     )
     assert response.status_code in {403, 404}
+
+
+def _complete_task_event(business_id: str, agent_id: str, title: str) -> None:
+    import uuid
+
+    from app.core.database import SessionLocal
+    from app.services.office_events import record_office_event
+
+    db = SessionLocal()
+    try:
+        record_office_event(
+            db,
+            uuid.UUID(business_id),
+            "agent.task.completed",
+            agent_id=uuid.UUID(agent_id),
+            payload={"title": title},
+        )
+    finally:
+        db.close()
+
+
+def test_finished_task_sends_employee_to_report_to_the_ceo(client, business, owner_headers):
+    from datetime import datetime, timedelta, timezone
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.core.database import SessionLocal
+    from app.models.office import EmployeeState
+
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    worker = next(item for item in snapshot["employees"] if item["role_key"] == "market_researcher")
+    ceo = next(item for item in snapshot["employees"] if item["role_key"] == "ceo")
+
+    _complete_task_event(business["id"], worker["agent_id"], "Market sizing")
+    _complete_task_event(business["id"], ceo["agent_id"], "Weekly plan")
+
+    refreshed = {item["id"]: item for item in _snapshot(client, owner_headers, business["id"])["employees"]}
+    # the snapshot's resync from tasks keeps a fresh report visit
+    assert refreshed[worker["id"]]["state"]["state"] == "REPORTING"
+    assert "Market sizing" in refreshed[worker["id"]]["state"]["activity"]
+    # leadership does not report to itself; the visit never moves the stored desk position
+    assert refreshed[ceo["id"]]["state"]["state"] == "IDLE"
+    assert refreshed[worker["id"]]["position"] == worker["position"]
+
+    # after the visit window the employee is back to idle
+    db = SessionLocal()
+    try:
+        row = db.scalar(select(EmployeeState).where(EmployeeState.employee_id == uuid.UUID(worker["id"])))
+        row.updated_at = datetime.now(timezone.utc) - timedelta(seconds=120)
+        db.add(row)
+        db.commit()
+    finally:
+        db.close()
+    later = {item["id"]: item for item in _snapshot(client, owner_headers, business["id"])["employees"]}
+    assert later[worker["id"]]["state"]["state"] == "IDLE"

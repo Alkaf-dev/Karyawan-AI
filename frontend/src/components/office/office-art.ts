@@ -873,6 +873,7 @@ export const STATE_BUBBLES: Record<string, string> = {
   DEVELOPING: "💻",
   IN_MEETING: "💬",
   WAITING_APPROVAL: "⏳",
+  REPORTING: "📋",
   ERROR: "⚠️",
 };
 
