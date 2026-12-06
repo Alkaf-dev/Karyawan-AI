@@ -62,14 +62,38 @@ def test_image_cost_and_title_wrap():
     assert len(wrap_title("satu dua tiga empat lima enam tujuh delapan sembilan", max_chars=8)) == 3
 
 
-def test_slideshow_command_has_one_zoom_chain_per_scene(tmp_path):
-    scenes = [(tmp_path / f"{i}.png", 12.0) for i in range(4)]
-    command = MediaService.slideshow_command(scenes, tmp_path / "a.mp3", tmp_path / "out.mp4")
-    graph = command[command.index("-filter_complex") + 1]
-    assert graph.count("zoompan=") == 4
-    assert "concat=n=4:v=1:a=0[video]" in graph
-    assert "d=300:" in graph  # 12 s at 25 fps
-    assert command[command.index("-map") + 3] == "4:a" and "-shortest" in command
+def test_scene_and_concat_commands(tmp_path):
+    command = MediaService.scene_command(tmp_path / "0.png", 12.0, 2, tmp_path / "s.mp4")
+    vf = command[command.index("-vf") + 1]
+    assert "zoompan=z='1.12'" in vf and "d=300:" in vf  # pan motion, 12 s at 25 fps
+    assert "scale=1920:1080" in vf and "-an" in command
+    assert command[command.index("-frames:v") + 1] == "300"
+    joined = MediaService.concat_command(tmp_path / "list.txt", tmp_path / "a.mp3", tmp_path / "out.mp4")
+    assert joined[joined.index("-c:v") + 1] == "copy" and "-shortest" in joined
+
+
+def test_render_slideshow_encodes_each_scene_separately(monkeypatch, tmp_path):
+    from app.services import media as media_module
+
+    calls: list[list[str]] = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        Path(command[-1]).write_bytes(b"x")
+
+        class Done:
+            returncode = 0
+            stderr = ""
+
+        return Done()
+
+    monkeypatch.setattr(media_module, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(media_module.subprocess, "run", fake_run)
+    scenes = [(tmp_path / f"{i}.png", 10.0) for i in range(5)]
+    output = MediaService(None).render_slideshow(scenes, tmp_path / "a.mp3")
+    assert output.exists()
+    assert len(calls) == 6  # five scene clips + one join
+    assert sum("zoompan" in " ".join(c) for c in calls) == 5
 
 
 def test_render_story_video_generates_scenes_once_and_reuses_them(client, owner_headers, business, monkeypatch):

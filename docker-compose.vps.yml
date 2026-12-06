@@ -70,6 +70,8 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 900m  # a runaway render is stopped instead of freezing the host
+    memswap_limit: 900m
 
   worker:
     image: karyawan-ai-backend:latest
@@ -85,6 +87,8 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 900m  # a runaway render is stopped instead of freezing the host
+    memswap_limit: 900m
 
   beat:
     image: karyawan-ai-backend:latest
@@ -98,6 +102,8 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 256m  # a runaway render is stopped instead of freezing the host
+    memswap_limit: 256m
 
   web:
     build:

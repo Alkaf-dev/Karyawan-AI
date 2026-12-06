@@ -377,52 +377,59 @@ class MediaService:
         return output
 
     @staticmethod
-    def slideshow_command(
-        scenes: list[tuple[Path, float]],
-        audio_path: Path,
+    def _low_priority(command: list[str]) -> list[str]:
+        """Run heavy encodes at low CPU priority so the web app and SSH stay responsive."""
+        nice = shutil.which("nice")
+        return [nice, "-n", "15", *command] if nice else command
+
+    @staticmethod
+    def scene_command(
+        image: Path,
+        seconds: float,
+        index: int,
         output: Path,
         *,
         width: int = 1280,
         height: int = 720,
         fps: int = 25,
     ) -> list[str]:
-        """FFmpeg command: each still gets a slow zoom/pan with short fades, then the narration is muxed in."""
-        command = [settings.ffmpeg_binary, "-y", "-loglevel", "error"]
-        filters: list[str] = []
-        big_w, big_h = width * 2, height * 2  # zoom on an upscaled frame to avoid zoompan jitter
-        for index, (image, seconds) in enumerate(scenes):
-            command += ["-i", str(image)]
-            frames = max(int(round(seconds * fps)), fps)
-            fade = min(0.6, frames / fps / 4)
-            motion = index % 3
-            if motion == 0:  # slow push in
-                zoom = f"min(1+0.12*on/{frames},1.12)"
-                x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
-            elif motion == 1:  # slow pull out
-                zoom = f"max(1.12-0.12*on/{frames},1)"
-                x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
-            else:  # gentle pan left to right at a fixed zoom
-                zoom = "1.12"
-                x, y = f"(iw-iw/zoom)*on/{frames}", "ih/2-(ih/zoom/2)"
-            filters.append(
-                f"[{index}:v]scale={big_w}:{big_h}:force_original_aspect_ratio=increase,"
-                f"crop={big_w}:{big_h},setsar=1,"
-                f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps},"
-                f"fade=t=in:st=0:d={fade:.2f},fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f},"
-                f"format=yuv420p[v{index}]"
-            )
-        joined = "".join(f"[v{index}]" for index in range(len(scenes)))
-        filters.append(f"{joined}concat=n={len(scenes)}:v=1:a=0[video]")
-        command += [
-            "-i", str(audio_path),
-            "-filter_complex", ";".join(filters),
-            "-map", "[video]", "-map", f"{len(scenes)}:a",
+        """One still -> one short silent clip with a slow zoom/pan and soft fades."""
+        frames = max(int(round(seconds * fps)), fps)
+        fade = min(0.6, frames / fps / 4)
+        motion = index % 3
+        if motion == 0:  # slow push in
+            zoom = f"min(1+0.12*on/{frames},1.12)"
+            x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        elif motion == 1:  # slow pull out
+            zoom = f"max(1.12-0.12*on/{frames},1)"
+            x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        else:  # gentle pan left to right at a fixed zoom
+            zoom = "1.12"
+            x, y = f"(iw-iw/zoom)*on/{frames}", "ih/2-(ih/zoom/2)"
+        # Zoom on a 1.5x frame: smooth enough, and light on a small server's memory.
+        big_w, big_h = width * 3 // 2, height * 3 // 2
+        vf = (
+            f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase,crop={big_w}:{big_h},setsar=1,"
+            f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps},"
+            f"fade=t=in:st=0:d={fade:.2f},fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f},"
+            "format=yuv420p"
+        )
+        return [
+            settings.ffmpeg_binary, "-y", "-loglevel", "error", "-i", str(image),
+            "-vf", vf, "-frames:v", str(frames), "-r", str(fps),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k",
-            "-shortest", "-movflags", "+faststart",
-            str(output),
+            "-threads", "2", "-an", str(output),
         ]
-        return command
+
+    @staticmethod
+    def concat_command(listing: Path, audio_path: Path, output: Path) -> list[str]:
+        """Join the scene clips without re-encoding and lay the narration under them."""
+        return [
+            settings.ffmpeg_binary, "-y", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(audio_path),
+            "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+            "-shortest", "-movflags", "+faststart", str(output),
+        ]
 
     def render_slideshow(
         self,
@@ -441,14 +448,28 @@ class MediaService:
             raise ExternalServiceError("A slideshow needs at least one scene image.")
         width, height = {"9:16": (720, 1280), "1:1": (1080, 1080)}.get(aspect_ratio, (1280, 720))
         output = Path(tempfile.gettempdir()) / f"karyawan-{uuid.uuid4().hex[:8]}-{output_name}"
-        command = self.slideshow_command(scenes, audio_path, output, width=width, height=height)
+        with tempfile.TemporaryDirectory(prefix="karyawan-scenes-") as tmp:
+            folder = Path(tmp)
+            clips: list[Path] = []
+            # One small encode per scene keeps memory flat no matter how many scenes a video has.
+            for index, (image, seconds) in enumerate(scenes):
+                clip = folder / f"scene{index:03d}.mp4"
+                self._run_ffmpeg(
+                    self.scene_command(image, seconds, index, clip, width=width, height=height), clip, timeout=900
+                )
+                clips.append(clip)
+            listing = folder / "clips.txt"
+            listing.write_text("\n".join(f"file '{clip.as_posix()}'" for clip in clips), encoding="utf-8")
+            self._run_ffmpeg(self.concat_command(listing, audio_path, output), output, timeout=900)
+        return output
+
+    def _run_ffmpeg(self, command: list[str], expected: Path, timeout: int) -> None:
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=3600)
+            result = subprocess.run(self._low_priority(command), capture_output=True, text=True, timeout=timeout)
         except subprocess.SubprocessError as exc:
             raise MediaToolNotConfiguredError(f"FFmpeg execution failed: {exc}") from exc
-        if result.returncode != 0 or not output.exists():
+        if result.returncode != 0 or not expected.exists():
             raise ExternalServiceError(f"FFmpeg failed: {result.stderr[-800:]}")
-        return output
 
     def compose_thumbnail(self, image_path: Path, title: str) -> Path:
         """Overlay a bold, high-contrast title on the lower part of a thumbnail image."""
