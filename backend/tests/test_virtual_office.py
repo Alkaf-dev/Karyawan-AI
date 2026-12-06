@@ -210,3 +210,33 @@ def test_office_websocket_rejects_missing_token(client, business):
             websocket.receive_json()
         except WebSocketDisconnect:
             pass
+
+
+def test_office_employee_appearance_picks_library_character(client, business, owner_headers):
+    snapshot = _snapshot(client, owner_headers, business["id"])
+    employee = snapshot["employees"][0]
+    url = f"/api/v1/businesses/{business['id']}/office/employees/{employee['id']}/appearance"
+
+    response = client.patch(url, json={"sprite_key": "f-02"}, headers=owner_headers)
+    assert response.status_code == 200, response.text
+    updated = next(item for item in _snapshot(client, owner_headers, business["id"])["employees"] if item["id"] == employee["id"])
+    assert updated["appearance"]["sprite_key"] == "f-02"
+    assert updated["agent_id"] == employee["agent_id"]
+
+    reset = client.patch(url, json={"sprite_key": "auto"}, headers=owner_headers)
+    assert reset.status_code == 200, reset.text
+    updated = next(item for item in _snapshot(client, owner_headers, business["id"])["employees"] if item["id"] == employee["id"])
+    assert updated["appearance"]["sprite_key"] == "procedural-employee-v1"
+
+    invalid = client.patch(url, json={"sprite_key": "../etc/passwd"}, headers=owner_headers)
+    assert invalid.status_code == 422
+
+
+def test_office_employee_appearance_is_tenant_scoped(client, business, owner_headers, other_user):
+    employee = _snapshot(client, owner_headers, business["id"])["employees"][0]
+    response = client.patch(
+        f"/api/v1/businesses/{business['id']}/office/employees/{employee['id']}/appearance",
+        json={"sprite_key": "m-01"},
+        headers=other_user["headers"],
+    )
+    assert response.status_code in {403, 404}

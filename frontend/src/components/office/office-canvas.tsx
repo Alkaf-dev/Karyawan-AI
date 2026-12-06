@@ -4,13 +4,29 @@ import { useEffect, useRef } from "react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import type * as Pixi from "pixi.js";
 
+import {
+  HALF_H,
+  HALF_W,
+  STATE_BUBBLES,
+  TILE_H,
+  TILE_W,
+  TYPING_STATES,
+  buildObject,
+  buildPerson,
+  buildRoomWalls,
+  buildWorkstation,
+  colorNumber,
+  drawFloorTile,
+  isoPoint,
+  paintScreen,
+  paintServerLeds,
+  personLook,
+  type PersonParts,
+  type ScreenRef,
+  type ServerLed,
+} from "@/components/office/office-art";
 import { findOfficePath, type GridPoint } from "@/lib/office-path";
-import type { OfficeSnapshot } from "@/lib/office-types";
-
-const TILE_W = 44;
-const TILE_H = 22;
-const HALF_W = TILE_W / 2;
-const HALF_H = TILE_H / 2;
+import type { OfficeRoom, OfficeSnapshot } from "@/lib/office-types";
 
 const STATE_COLORS: Record<string, number> = {
   IDLE: 0x94a3b8,
@@ -32,25 +48,8 @@ const STATE_COLORS: Record<string, number> = {
   PAUSED: 0x64748b,
 };
 
-const OBJECT_STYLES: Record<
-  string,
-  { height: number; top: number; left: number; right: number }
-> = {
-  desk: { height: 8, top: 0xb08a5a, left: 0x6d5335, right: 0x8d6b42 },
-  chair: { height: 6, top: 0x475569, left: 0x1e293b, right: 0x334155 },
-  meeting_table: { height: 9, top: 0x9a7348, left: 0x5c4329, right: 0x7b592f },
-  couch: { height: 10, top: 0x4b6473, left: 0x283c48, right: 0x3b5260 },
-  plant: { height: 18, top: 0x3f9b5f, left: 0x1f5b38, right: 0x2f7a4a },
-  server_rack: { height: 26, top: 0x334155, left: 0x0f172a, right: 0x1e293b },
-  whiteboard: { height: 20, top: 0xe2e8f0, left: 0x94a3b8, right: 0xcbd5e1 },
-  coffee_machine: { height: 15, top: 0x64748b, left: 0x334155, right: 0x475569 },
-  bookshelf: { height: 24, top: 0x7c5a3a, left: 0x4a3522, right: 0x654a2e },
-  tv: { height: 18, top: 0x1e293b, left: 0x0f172a, right: 0x172033 },
-  studio_light: { height: 24, top: 0xfef3c7, left: 0x94a3b8, right: 0xcbd5e1 },
-  camera: { height: 12, top: 0x334155, left: 0x111827, right: 0x1f2937 },
-  storage: { height: 18, top: 0x56707a, left: 0x31434c, right: 0x415c66 },
-  counter: { height: 10, top: 0xb08968, left: 0x6b513c, right: 0x8b6a50 },
-};
+/** Show name tags for everyone once zoomed in this far past the fit-to-screen scale. */
+const LABEL_ZOOM = 1.7;
 
 type Camera = {
   x: number;
@@ -62,12 +61,23 @@ type Camera = {
 
 type EmployeeView = {
   container: Pixi.Container;
+  person: PersonParts;
   ring: Pixi.Graphics;
-  label: Pixi.Text;
+  label: Pixi.Container;
+  labelText: Pixi.Text;
+  bubble: Pixi.Container;
+  bubbleText: Pixi.Text;
   current: GridPoint;
   target: GridPoint;
   path: GridPoint[];
   selected: boolean;
+  hovered: boolean;
+  state: string;
+  workstationId: string | null;
+  phase: number;
+  walkTime: number;
+  facingBack: boolean;
+  flip: number;
 };
 
 type CanvasCallbacks = {
@@ -82,75 +92,10 @@ type Props = CanvasCallbacks & {
   selectedRoomId: string | null;
 };
 
-function isoPoint(x: number, y: number) {
-  return { x: (x - y) * HALF_W, y: (x + y) * HALF_H };
-}
-
-function colorNumber(value: string | undefined, fallback: number) {
-  if (!value) return fallback;
-  const parsed = Number.parseInt(value.replace("#", ""), 16);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 function clearLayer(layer: Pixi.Container) {
   layer.removeChildren().forEach((child) => {
     child.destroy({ children: true });
   });
-}
-
-function drawIsoDiamond(
-  graphics: Pixi.Graphics,
-  x: number,
-  y: number,
-  color: number,
-  alpha = 1,
-  outline = 0x0a1114,
-  outlineAlpha = 0.28,
-) {
-  const top = isoPoint(x, y);
-  graphics
-    .poly([
-      top.x,
-      top.y,
-      top.x + HALF_W,
-      top.y + HALF_H,
-      top.x,
-      top.y + TILE_H,
-      top.x - HALF_W,
-      top.y + HALF_H,
-    ])
-    .fill({ color, alpha })
-    .stroke({ color: outline, alpha: outlineAlpha, width: 1 });
-}
-
-function drawIsoBox(
-  graphics: Pixi.Graphics,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  elevation: number,
-  topColor: number,
-  leftColor: number,
-  rightColor: number,
-) {
-  const a = isoPoint(x, y);
-  const b = isoPoint(x + width, y);
-  const c = isoPoint(x + width, y + height);
-  const d = isoPoint(x, y + height);
-  const lift = elevation;
-  graphics
-    .poly([a.x, a.y - lift, b.x, b.y - lift, c.x, c.y - lift, d.x, d.y - lift])
-    .fill({ color: topColor })
-    .stroke({ color: 0x081014, alpha: 0.35, width: 1 });
-  graphics
-    .poly([a.x, a.y - lift, d.x, d.y - lift, d.x, d.y, a.x, a.y])
-    .fill({ color: leftColor })
-    .stroke({ color: 0x081014, alpha: 0.25, width: 1 });
-  graphics
-    .poly([b.x, b.y - lift, c.x, c.y - lift, c.x, c.y, b.x, b.y])
-    .fill({ color: rightColor })
-    .stroke({ color: 0x081014, alpha: 0.25, width: 1 });
 }
 
 export function OfficeCanvas({
@@ -222,20 +167,24 @@ export function OfficeCanvas({
       app.canvas.style.display = "block";
 
       const world = new PIXI.Container();
-      world.sortableChildren = true;
       const floorLayer = new PIXI.Container();
-      const objectLayer = new PIXI.Container();
-      const employeeLayer = new PIXI.Container();
-      employeeLayer.sortableChildren = true;
+      // Everything that stands up (walls, furniture, people) shares one depth-sorted layer.
+      const sceneLayer = new PIXI.Container();
+      sceneLayer.sortableChildren = true;
       const labelLayer = new PIXI.Container();
-      world.addChild(floorLayer, objectLayer, employeeLayer, labelLayer);
+      world.addChild(floorLayer, sceneLayer, labelLayer);
       app.stage.addChild(world);
 
       const camera: Camera = { x: 0, y: 0, scale: 1, fit: 1, userAdjusted: false };
       const bounds = { centerX: 0, centerY: 0, width: 1, height: 1 };
       const views = new Map<string, EmployeeView>();
+      const staticScene: Pixi.Container[] = [];
+      let screensByStation = new Map<string, ScreenRef[]>();
+      let seats = new Map<string, GridPoint>();
+      let leds: ServerLed[] = [];
       let selectedId: string | null = null;
       let lastSnapshot = latestSnapshotRef.current;
+      let clock = 0;
 
       const applyCamera = () => {
         world.scale.set(camera.scale);
@@ -249,9 +198,9 @@ export function OfficeCanvas({
         const maxX = width * HALF_W;
         const maxY = (width + height) * HALF_H;
         bounds.centerX = (minX + maxX) / 2;
-        bounds.centerY = maxY / 2;
+        bounds.centerY = maxY / 2 - 12;
         bounds.width = Math.max(maxX - minX, 1);
-        bounds.height = Math.max(maxY, 1);
+        bounds.height = Math.max(maxY + 30, 1);
         world.pivot.set(bounds.centerX, bounds.centerY);
       };
 
@@ -274,23 +223,27 @@ export function OfficeCanvas({
         applyCamera();
       };
 
+      const labelsVisible = () => camera.scale >= camera.fit * LABEL_ZOOM;
+
       const updateSelection = () => {
+        const showAll = labelsVisible();
         for (const [id, view] of views) {
           const isSelected = id === selectedId;
           view.selected = isSelected;
           view.ring.alpha = isSelected ? 1 : 0;
-          view.container.scale.set(isSelected ? 1.12 : 1);
-          view.label.style.fontWeight = isSelected ? "700" : "500";
-          view.label.style.fill = isSelected ? 0x99f6e4 : 0xcbd5e1;
+          view.person.root.scale.set(isSelected ? 1.12 : 1);
+          view.labelText.style.fontWeight = isSelected ? "700" : "600";
+          view.labelText.style.fill = isSelected ? 0x99f6e4 : 0xf1f5f9;
+          view.label.visible = showAll || isSelected || view.hovered;
         }
       };
 
-      const makeLabel = (text: string, color: number) =>
+      const makeLabel = (text: string, color: number, size = 9) =>
         new PIXI.Text({
           text,
           style: {
             fontFamily: "Inter, Segoe UI, sans-serif",
-            fontSize: 9,
+            fontSize: size,
             fill: color,
             fontWeight: "600",
             stroke: { color: 0x081014, width: 3 },
@@ -301,60 +254,71 @@ export function OfficeCanvas({
       const renderStatic = (snapshotValue: OfficeSnapshot) => {
         lastSnapshot = snapshotValue;
         clearLayer(floorLayer);
-        clearLayer(objectLayer);
         clearLayer(labelLayer);
+        for (const item of staticScene) item.destroy({ children: true });
+        staticScene.length = 0;
+        screensByStation = new Map();
+        seats = new Map();
+        leds = [];
 
+        const rooms = new Map<string, OfficeRoom>(snapshotValue.rooms.map((room) => [room.id, room]));
+        const addToScene = (item: Pixi.Container, depth: number) => {
+          item.zIndex = depth;
+          sceneLayer.addChild(item);
+          staticScene.push(item);
+        };
+
+        // floors
         const floorGraphics = new PIXI.Graphics();
         const sortedTiles = snapshotValue.tiles
           .slice()
           .sort((a, b) => a.x + a.y - (b.x + b.y) || a.y - b.y);
         for (const tile of sortedTiles) {
           if (tile.tile_type === "wall") continue;
-          drawIsoDiamond(
-            floorGraphics,
-            tile.x,
-            tile.y,
-            colorNumber(tile.color, 0x1e2b31),
-            tile.is_walkable ? 1 : 0.42,
-            0x0b1317,
-            tile.tile_type === "door" ? 0.65 : 0.18,
-          );
+          drawFloorTile(floorGraphics, tile.x, tile.y, tile.tile_type, tile.room_id ? rooms.get(tile.room_id) : undefined);
         }
         floorLayer.addChild(floorGraphics);
 
-        for (const room of snapshotValue.rooms) {
-          const border = new PIXI.Graphics();
+        // selection outline for the chosen room
+        const selectedRoom = snapshotValue.rooms.find((room) => room.id === selectedRoomRef.current);
+        if (selectedRoom) {
+          const outline = new PIXI.Graphics();
           const corners = [
-            isoPoint(room.x, room.y),
-            isoPoint(room.x + room.width, room.y),
-            isoPoint(room.x + room.width, room.y + room.height),
-            isoPoint(room.x, room.y + room.height),
+            isoPoint(selectedRoom.x, selectedRoom.y),
+            isoPoint(selectedRoom.x + selectedRoom.width, selectedRoom.y),
+            isoPoint(selectedRoom.x + selectedRoom.width, selectedRoom.y + selectedRoom.height),
+            isoPoint(selectedRoom.x, selectedRoom.y + selectedRoom.height),
           ];
-          const points = corners.flatMap((point) => [point.x, point.y]);
-          const selected = room.id === selectedRoomRef.current;
-          border
-            .poly(points)
-            .stroke({
-              color: colorNumber(room.color, 0x5eead4),
-              alpha: selected ? 0.9 : 0.38,
-              width: selected ? 3 : 1.5,
-            });
-          floorLayer.addChild(border);
+          outline
+            .poly(corners.flatMap((point) => [point.x, point.y]))
+            .fill({ color: colorNumber(selectedRoom.color, 0x5eead4), alpha: 0.12 })
+            .stroke({ color: colorNumber(selectedRoom.color, 0x5eead4), alpha: 0.9, width: 2.5 });
+          floorLayer.addChild(outline);
+        }
 
-          const center = isoPoint(room.x + room.width / 2, room.y + room.height / 2);
-          const label = makeLabel(room.name, 0xe2e8f0);
+        // walls with door gaps
+        const doors = new Set(
+          snapshotValue.tiles.filter((tile) => tile.tile_type === "door").map((tile) => `${tile.x},${tile.y}`),
+        );
+        for (const room of snapshotValue.rooms) {
+          for (const segment of buildRoomWalls(PIXI, room, doors)) {
+            addToScene(segment.graphics, segment.depth);
+          }
+
+          // room name plate hanging in the corridor in front of the room
+          const anchor = isoPoint(room.x + room.width, room.y + room.height);
+          const label = makeLabel(room.name, 0xf8fafc, 9);
           label.anchor.set(0.5);
-          label.alpha = 0.92;
           const plate = new PIXI.Graphics();
-          const width = label.width + 14;
+          const width = label.width + 16;
           const height = label.height + 8;
           plate
-            .roundRect(-width / 2, -height / 2, width, height, 5)
-            .fill({ color: 0x071014, alpha: 0.72 })
-            .stroke({ color: colorNumber(room.color, 0x5eead4), alpha: 0.35, width: 1 });
+            .roundRect(-width / 2, -height / 2, width, height, 6)
+            .fill({ color: 0x0b1418, alpha: 0.82 })
+            .stroke({ color: colorNumber(room.color, 0x5eead4), alpha: 0.7, width: 1.2 });
           const labelContainer = new PIXI.Container();
           labelContainer.addChild(plate, label);
-          labelContainer.position.set(center.x, center.y - 9);
+          labelContainer.position.set(anchor.x, anchor.y + 4);
           labelContainer.eventMode = "static";
           labelContainer.cursor = "pointer";
           labelContainer.on("pointertap", (event: Pixi.FederatedPointerEvent) => {
@@ -362,87 +326,82 @@ export function OfficeCanvas({
             callbacksRef.current.onSelectRoom(room.id);
             callbacksRef.current.onSelectEmployee(null);
           });
-          labelContainer.on("pointerover", () => {
-            labelContainer.scale.set(1.06);
-          });
-          labelContainer.on("pointerout", () => {
-            labelContainer.scale.set(1);
-          });
+          labelContainer.on("pointerover", () => labelContainer.scale.set(1.08));
+          labelContainer.on("pointerout", () => labelContainer.scale.set(1));
           labelLayer.addChild(labelContainer);
         }
 
-        const objects = snapshotValue.objects
-          .slice()
-          .sort((a, b) => a.x + a.y - (b.x + b.y) || a.y - b.y);
-        for (const object of objects) {
-          const style = OBJECT_STYLES[object.object_type] ?? {
-            height: 8,
-            top: 0x94a3b8,
-            left: 0x475569,
-            right: 0x64748b,
-          };
-          const graphics = new PIXI.Graphics();
-          if (object.object_type === "plant") {
-            drawIsoBox(
-              graphics,
-              object.x,
-              object.y,
-              object.width,
-              object.height,
-              7,
-              0x7c5a3a,
-              0x3d2c1c,
-              0x5a422a,
-            );
-            graphics
-              .circle(isoPoint(object.x + object.width / 2, object.y + object.height / 2).x, isoPoint(object.x + object.width / 2, object.y + object.height / 2).y - 13, 7)
-              .fill({ color: 0x2f7a4a });
-            graphics
-              .circle(isoPoint(object.x + object.width / 2, object.y + object.height / 2).x - 4, isoPoint(object.x + object.width / 2, object.y + object.height / 2).y - 18, 5)
-              .fill({ color: 0x3f9b5f });
-          } else {
-            drawIsoBox(
-              graphics,
-              object.x,
-              object.y,
-              object.width,
-              object.height,
-              style.height,
-              style.top,
-              style.left,
-              style.right,
-            );
-            if (object.object_type === "server_rack") {
-              const center = isoPoint(object.x + 0.5, object.y + 0.5);
-              for (let row = 0; row < 4; row += 1) {
-                graphics
-                  .rect(center.x - 7, center.y - style.height + 4 + row * 4, 2, 1.5)
-                  .fill({ color: 0x5eead4 });
-              }
-            }
-            if (object.object_type === "desk") {
-              const center = isoPoint(object.x + object.width / 2, object.y + 0.4);
-              graphics
-                .rect(center.x - 5, center.y - style.height - 7, 10, 6)
-                .fill({ color: 0x0f1a20 })
-                .stroke({ color: 0x5eead4, alpha: 0.5, width: 0.7 });
+        // Work desks fill department rooms; in shared spaces (lobby, lounge, meeting, server
+        // room) only desks somebody actually sits at are shown. Room equipment wins a tile
+        // unless a person is assigned to the desk there.
+        const assigned = new Set(
+          snapshotValue.employees.map((employee) => employee.workstation_id).filter(Boolean) as string[],
+        );
+        const deskZones = new Set(["department", "office", "studio"]);
+        const objectTiles = new Map<string, string>();
+        for (const object of snapshotValue.objects) {
+          for (let dx = 0; dx < object.width; dx += 1) {
+            for (let dy = 0; dy < object.height; dy += 1) {
+              objectTiles.set(`${object.x + dx},${object.y + dy}`, object.id);
             }
           }
-          objectLayer.addChild(graphics);
+        }
+        const stations = snapshotValue.workstations.filter((station) => {
+          if (assigned.has(station.id)) return true;
+          const room = rooms.get(station.room_id);
+          if (!room || !deskZones.has(room.zone_type)) return false;
+          return !objectTiles.has(`${station.x},${station.y}`);
+        });
+        const displacedObjects = new Set(
+          stations
+            .filter((station) => assigned.has(station.id))
+            .map((station) => objectTiles.get(`${station.x},${station.y}`))
+            .filter(Boolean) as string[],
+        );
+
+        // furniture and room equipment
+        for (const object of snapshotValue.objects) {
+          if (displacedObjects.has(object.id) && object.width * object.height === 1) continue;
+          const art = buildObject(PIXI, object, object.room_id ? rooms.get(object.room_id) : undefined, leds);
+          addToScene(art.container, art.depth);
         }
 
-        for (const station of snapshotValue.workstations) {
-          const center = isoPoint(station.x, station.y);
-          const graphics = new PIXI.Graphics();
-          graphics
-            .ellipse(center.x, center.y - 2, 4, 2)
-            .fill({ color: 0x2dd4bf, alpha: 0.22 });
-          objectLayer.addChild(graphics);
+        // cubicles: desk + computer + chair for every workstation in use
+        for (const station of stations) {
+          const art = buildWorkstation(PIXI, station, rooms.get(station.room_id));
+          addToScene(art.desk, art.depth);
+          addToScene(art.chairBack, art.seat.x + art.seat.y + 0.05);
+          screensByStation.set(station.id, art.screens);
+          seats.set(station.id, art.seat);
         }
 
         measure(snapshotValue);
         fit(snapshotValue, false);
+        paintScreens();
+        for (const led of leds) paintServerLeds(led, clock);
         updateSelection();
+      };
+
+      const isSeated = (view: EmployeeView) => {
+        if (!view.workstationId || view.path.length > 0) return false;
+        const seat = seats.get(view.workstationId);
+        if (!seat) return false;
+        return Math.abs(seat.x - view.current.x) < 0.35 && Math.abs(seat.y - view.current.y) < 0.35;
+      };
+
+      const paintScreens = () => {
+        const busy = new Map<string, number>();
+        for (const view of views.values()) {
+          if (view.workstationId && isSeated(view) && view.state !== "IDLE" && view.state !== "PAUSED") {
+            busy.set(view.workstationId, STATE_COLORS[view.state] ?? 0x5eead4);
+          } else if (view.workstationId && isSeated(view)) {
+            busy.set(view.workstationId, 0x7dd3fc);
+          }
+        }
+        for (const [stationId, screens] of screensByStation) {
+          const color = busy.get(stationId) ?? null;
+          for (const screen of screens) paintScreen(screen, color, clock + screen.x);
+        }
       };
 
       const syncEmployees = (snapshotValue: OfficeSnapshot) => {
@@ -451,6 +410,7 @@ export function OfficeCanvas({
         for (const [id, view] of views) {
           if (!employeeIds.has(id)) {
             view.container.destroy({ children: true });
+            view.label.destroy({ children: true });
             views.delete(id);
           }
         }
@@ -459,74 +419,76 @@ export function OfficeCanvas({
           let view = views.get(employee.id);
           if (!view) {
             const container = new PIXI.Container();
-            const appearance = employee.appearance;
-            const bodyColor = colorNumber(appearance?.shirt_color, 0x2dd4bf);
-            const accentColor = colorNumber(appearance?.accent_color, 0xfbbf24);
-            const skinTone = colorNumber(appearance?.skin_tone, 0xd6a37c);
-            const hairColor = colorNumber(appearance?.hair_color, 0x3b2a20);
+            const person = buildPerson(PIXI, personLook(employee.appearance, employee.id));
 
             const ring = new PIXI.Graphics();
-            ring
-              .ellipse(0, 0, 13, 6)
-              .stroke({ color: 0x5eead4, width: 2, alpha: 1 });
+            ring.ellipse(0, 0, 12, 5.5).stroke({ color: 0x5eead4, width: 2, alpha: 1 });
             ring.alpha = 0;
 
-            const shadow = new PIXI.Graphics();
-            shadow.ellipse(0, 0, 9, 4).fill({ color: 0x020608, alpha: 0.45 });
+            const bubble = new PIXI.Container();
+            const bubbleBg = new PIXI.Graphics();
+            bubbleBg
+              .roundRect(-7.5, -7.5, 15, 13, 5)
+              .fill({ color: 0xffffff, alpha: 0.95 })
+              .stroke({ color: 0x0f172a, alpha: 0.25, width: 0.8 });
+            bubbleBg.poly([-2, 5.4, 2, 5.4, 0, 8.5]).fill({ color: 0xffffff, alpha: 0.95 });
+            const bubbleText = new PIXI.Text({ text: "", style: { fontSize: 9, align: "center" } });
+            bubbleText.anchor.set(0.5);
+            bubbleText.position.set(0, -1);
+            bubble.addChild(bubbleBg, bubbleText);
+            bubble.position.set(0, -40);
+            bubble.visible = false;
 
-            const body = new PIXI.Graphics();
-            body
-              .roundRect(-5, -17, 10, 15, 3)
-              .fill({ color: bodyColor })
-              .stroke({ color: 0x071014, alpha: 0.55, width: 1 });
-            body
-              .rect(-1.2, -14, 2.4, 9)
-              .fill({ color: accentColor, alpha: 0.9 });
-
-            const head = new PIXI.Graphics();
-            head
-              .circle(0, -22, 5.2)
-              .fill({ color: skinTone })
-              .stroke({ color: 0x071014, alpha: 0.4, width: 1 });
-            head
-              .rect(-5, -27.4, 10, 3.4)
-              .fill({ color: hairColor });
-
-            const status = new PIXI.Graphics();
-            status.circle(8, -28, 2.6).fill({ color: 0x64748b });
-
-            const label = makeLabel(employee.name.split(" ")[0] || employee.name, 0xcbd5e1);
-            label.anchor.set(0.5);
-            label.position.set(0, -37);
-
-            container.addChild(ring, shadow, body, head, status, label);
+            container.addChild(ring, person.root, bubble);
             container.eventMode = "static";
             container.cursor = "pointer";
+            container.hitArea = new PIXI.Rectangle(-9, -34, 18, 36);
+
+            const labelText = makeLabel(employee.name.split(" ")[0] || employee.name, 0xf1f5f9, 8);
+            labelText.anchor.set(0.5);
+            const label = new PIXI.Container();
+            label.addChild(labelText);
+            label.visible = false;
+            labelLayer.addChild(label);
+
+            const position = employee.position;
+            const current = { x: position?.x ?? 0, y: position?.y ?? 0 };
+            const created: EmployeeView = {
+              container,
+              person,
+              ring,
+              label,
+              labelText,
+              bubble,
+              bubbleText,
+              current,
+              target: current,
+              path: [],
+              selected: false,
+              hovered: false,
+              state: "IDLE",
+              workstationId: employee.workstation_id,
+              phase: Math.random() * Math.PI * 2,
+              walkTime: 0,
+              facingBack: false,
+              flip: 1,
+            };
             container.on("pointertap", (event: Pixi.FederatedPointerEvent) => {
               event.stopPropagation();
               callbacksRef.current.onSelectEmployee(employee.id);
               callbacksRef.current.onSelectRoom(employee.room_id);
             });
             container.on("pointerover", () => {
-              if (!view?.selected) container.scale.set(1.06);
+              created.hovered = true;
+              updateSelection();
             });
             container.on("pointerout", () => {
-              if (!view?.selected) container.scale.set(1);
+              created.hovered = false;
+              updateSelection();
             });
-
-            const position = employee.position;
-            const current = { x: position?.x ?? 0, y: position?.y ?? 0 };
-            view = {
-              container,
-              ring,
-              label,
-              current,
-              target: current,
-              path: [],
-              selected: false,
-            };
+            view = created;
             views.set(employee.id, view);
-            employeeLayer.addChild(container);
+            sceneLayer.addChild(container);
           }
 
           const position = employee.position;
@@ -553,33 +515,93 @@ export function OfficeCanvas({
             view.path = [];
           }
 
-          view.label.text = employee.name.split(" ")[0] || employee.name;
-          const dot = view.container.children[4];
-          if (dot instanceof PIXI.Graphics) {
-            dot.clear();
-            dot
-              .circle(8, -28, 2.6)
-              .fill({ color: STATE_COLORS[employee.state?.state || "IDLE"] ?? 0x64748b });
-          }
-          view.container.position.set(
-            isoPoint(view.current.x, view.current.y).x,
-            isoPoint(view.current.x, view.current.y).y,
-          );
-          view.container.zIndex = view.current.x + view.current.y;
+          view.workstationId = employee.workstation_id;
+          view.state = employee.state?.state || "IDLE";
+          view.labelText.text = employee.name.split(" ")[0] || employee.name;
+          const emoji = STATE_BUBBLES[view.state];
+          view.bubble.visible = Boolean(emoji);
+          view.bubbleText.text = emoji ?? "";
         }
+        paintScreens();
         updateSelection();
       };
 
+      const placeView = (view: EmployeeView) => {
+        const point = isoPoint(view.current.x, view.current.y);
+        view.container.position.set(point.x, point.y);
+        view.container.zIndex = view.current.x + view.current.y;
+        view.label.position.set(point.x, point.y + (isSeated(view) ? -36 : -38));
+      };
+
+      const animatePerson = (view: EmployeeView, dt: number, moving: boolean, dx: number, dy: number) => {
+        const p = view.person;
+        const seated = isSeated(view);
+        p.standing.visible = !seated;
+        p.seated.visible = seated;
+        const t = clock + view.phase;
+        if (seated) {
+          const typing = TYPING_STATES.has(view.state);
+          const thinking = view.state === "THINKING" || view.state === "WAITING_APPROVAL";
+          p.seatedTorso.y = Math.sin(t * 1.6) * 0.35;
+          p.seatedArmL.y = typing ? Math.max(0, Math.sin(t * 14)) * -1.4 : 0;
+          p.seatedArmR.y = typing ? Math.max(0, Math.sin(t * 14 + 1.7)) * -1.4 : 0;
+          p.seatedTorso.rotation = thinking ? Math.sin(t * 0.8) * 0.06 : 0;
+          return;
+        }
+        if (moving) {
+          view.walkTime += dt * 9;
+          const swing = Math.sin(view.walkTime);
+          p.legL.y = Math.min(0, swing) * 2.2;
+          p.legR.y = Math.min(0, -swing) * 2.2;
+          p.legL.x = swing * 0.8;
+          p.legR.x = -swing * 0.8;
+          p.armL.y = swing * 1.2;
+          p.armR.y = -swing * 1.2;
+          p.torso.y = -Math.abs(Math.cos(view.walkTime)) * 0.9;
+          // screen-space direction decides front/back view and mirroring
+          const sx = dx - dy;
+          const sy = dx + dy;
+          view.facingBack = sy < -0.001;
+          if (Math.abs(sx) > 0.001) view.flip = sx < 0 ? -1 : 1;
+        } else {
+          p.legL.y = 0;
+          p.legR.y = 0;
+          p.legL.x = 0;
+          p.legR.x = 0;
+          p.armL.y = Math.sin(t * 1.4) * 0.3;
+          p.armR.y = Math.sin(t * 1.4) * 0.3;
+          p.torso.y = Math.sin(t * 1.6) * 0.4;
+          view.facingBack = false;
+        }
+        p.face.visible = !view.facingBack;
+        p.backHair.visible = view.facingBack;
+        p.standing.scale.x = view.flip;
+      };
+
+      let labelsShown = false;
       const tick = (ticker: Pixi.Ticker) => {
         const dt = Math.min(ticker.deltaMS / 1000, 0.1);
+        clock += dt;
+        if (labelsVisible() !== labelsShown) {
+          labelsShown = labelsVisible();
+          updateSelection();
+        }
         for (const view of views.values()) {
+          let moving = false;
+          let dirX = 0;
+          let dirY = 0;
           if (view.path.length > 0) {
-            let remaining = 3.2 * dt;
+            moving = true;
+            let remaining = 2.4 * dt;
             while (remaining > 0 && view.path.length > 0) {
               const next = view.path[0];
               const dx = next.x - view.current.x;
               const dy = next.y - view.current.y;
               const distance = Math.hypot(dx, dy);
+              if (distance > 0.001) {
+                dirX = dx / distance;
+                dirY = dy / distance;
+              }
               if (distance <= remaining || distance < 0.001) {
                 view.current = { x: next.x, y: next.y };
                 view.path.shift();
@@ -593,9 +615,16 @@ export function OfficeCanvas({
               }
             }
           }
-          const point = isoPoint(view.current.x, view.current.y);
-          view.container.position.set(point.x, point.y);
-          view.container.zIndex = view.current.x + view.current.y;
+          animatePerson(view, dt, moving, dirX, dirY);
+          view.bubble.y = -40 + Math.sin(clock * 2.2 + view.phase) * 1.2 + (isSeated(view) ? 3 : 0);
+          placeView(view);
+        }
+        // screens flicker gently; LEDs blink
+        if (Math.floor(clock * 4) !== Math.floor((clock - dt) * 4)) paintScreens();
+        for (const led of leds) {
+          if (Math.floor(clock * 3 + led.seed) !== Math.floor((clock - dt) * 3 + led.seed)) {
+            paintServerLeds(led, clock);
+          }
         }
       };
       app.ticker.add(tick);

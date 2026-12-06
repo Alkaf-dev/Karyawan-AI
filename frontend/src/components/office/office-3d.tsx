@@ -1,0 +1,1550 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Building2, ChevronLeft, ChevronRight, DoorOpen, LayoutGrid, Minus, Plus, RotateCcw } from "lucide-react";
+import * as THREE from "three";
+
+import {
+  SEAT_HEIGHT,
+  StaticBatch,
+  carpetTexture,
+  disposeMaterialCache,
+  elevator,
+  glassWall,
+  hashString,
+  makePerson,
+  mat,
+  mixColor,
+  outerWall,
+  parseColor,
+  roomObject,
+  tileTexture,
+  woodTexture,
+  workstation,
+  type PersonRig,
+  type ScreenSlot,
+} from "@/components/office/office-3d-models";
+import {
+  buildLayout,
+  planRoute,
+  stationInLayout,
+  toLayout,
+  toOriginalTile,
+  type BuildingLayout,
+  type FloorPoint,
+  type Leg,
+} from "@/lib/office-floors";
+import { lookForCharacter } from "@/lib/office-character-looks";
+import { characterFor } from "@/lib/office-characters";
+import type { OfficeEmployee, OfficeSnapshot } from "@/lib/office-types";
+
+const FLOOR_GAP = 3.1;
+const WALK_SPEED = 1.7;
+const ELEVATOR_SECONDS = 1.3;
+const CARD_ZOOM = 1.3;
+const MODE_KEY = "karyawan-office-3d-mode";
+
+const STATE_COLORS: Record<string, string> = {
+  IDLE: "#94a3b8",
+  THINKING: "#f59e0b",
+  WORKING: "#10b981",
+  RESEARCHING: "#3b82f6",
+  WRITING: "#8b5cf6",
+  DESIGNING: "#ec4899",
+  VIDEO_EDITING: "#f97316",
+  RECORDING: "#f97316",
+  EDITING: "#0ea5e9",
+  COLLABORATING: "#14b8a6",
+  POSTING: "#22c55e",
+  REVIEWING: "#eab308",
+  DEVELOPING: "#06b6d4",
+  IN_MEETING: "#a855f7",
+  WAITING_APPROVAL: "#f59e0b",
+  ERROR: "#ef4444",
+  PAUSED: "#64748b",
+};
+
+const STATE_LABELS: Record<string, string> = {
+  IDLE: "Siap menerima tugas",
+  THINKING: "Sedang berpikir",
+  WORKING: "Sedang bekerja",
+  RESEARCHING: "Sedang riset",
+  WRITING: "Menulis naskah",
+  DESIGNING: "Mendesain",
+  VIDEO_EDITING: "Mengedit video",
+  RECORDING: "Merekam suara",
+  EDITING: "Mengedit",
+  COLLABORATING: "Berkolaborasi",
+  POSTING: "Mengunggah konten",
+  REVIEWING: "Memeriksa hasil",
+  DEVELOPING: "Mengembangkan",
+  IN_MEETING: "Sedang rapat",
+  WAITING_APPROVAL: "Menunggu persetujuan",
+  ERROR: "Butuh bantuan",
+  PAUSED: "Dijeda",
+};
+
+const STATE_EMOJI: Record<string, string> = {
+  THINKING: "💭",
+  WORKING: "💼",
+  RESEARCHING: "🔎",
+  WRITING: "✍️",
+  DESIGNING: "🎨",
+  VIDEO_EDITING: "🎬",
+  RECORDING: "🎙️",
+  EDITING: "✂️",
+  COLLABORATING: "🤝",
+  POSTING: "📣",
+  REVIEWING: "👀",
+  DEVELOPING: "💻",
+  IN_MEETING: "💬",
+  WAITING_APPROVAL: "⏳",
+  ERROR: "⚠️",
+};
+
+const TYPING = new Set([
+  "WORKING",
+  "RESEARCHING",
+  "WRITING",
+  "DESIGNING",
+  "VIDEO_EDITING",
+  "EDITING",
+  "POSTING",
+  "REVIEWING",
+  "DEVELOPING",
+  "RECORDING",
+]);
+
+type Callbacks = {
+  onSelectEmployee: (id: string | null) => void;
+  onSelectRoom: (id: string | null) => void;
+  onFloorClick: (x: number, y: number) => void;
+};
+
+type Props = Callbacks & {
+  snapshot: OfficeSnapshot;
+  selectedEmployeeId: string | null;
+  selectedRoomId: string | null;
+  /** Called when WebGL is unavailable so the page can fall back to the 2D view. */
+  onUnsupported?: () => void;
+};
+
+type PersonView = {
+  id: string;
+  rig: PersonRig;
+  floor: number;
+  pos: { x: number; y: number };
+  legs: Leg[];
+  liftTimer: number;
+  target: { x: number; y: number } | null;
+  state: string;
+  workstationId: string | null;
+  heading: number;
+  phase: number;
+  walk: number;
+  card: HTMLDivElement;
+  badge: HTMLDivElement;
+  /** Library character the figure was built from; a change rebuilds the figure in place. */
+  characterId: string;
+};
+
+/**
+ * "stack": every floor at once, lifted apart like a cut-away building; "detail": one whole floor;
+ * "room": the camera close on one room, stepping room to room like a life-sim.
+ */
+export type ViewMode = "stack" | "detail" | "room";
+
+export type RoomFocus = { id: string; name: string; color: string; floorName: string; people: number; index: number; total: number };
+
+type Engine = {
+  setSnapshot: (snapshot: OfficeSnapshot, structural: boolean) => void;
+  setSelection: (employeeId: string | null, roomId: string | null) => void;
+  setFloor: (floor: number) => void;
+  setMode: (mode: ViewMode) => void;
+  stepRoom: (delta: number) => void;
+  zoomBy: (factor: number) => void;
+  reset: () => void;
+  dispose: () => void;
+};
+
+function stationsToDraw(snapshot: OfficeSnapshot) {
+  const assigned = new Set(snapshot.employees.map((employee) => employee.workstation_id).filter(Boolean) as string[]);
+  const deskZones = new Set(["department", "office", "studio"]);
+  const objectTiles = new Set<string>();
+  for (const object of snapshot.objects) {
+    for (let dx = 0; dx < object.width; dx += 1) {
+      for (let dy = 0; dy < object.height; dy += 1) objectTiles.add(`${object.x + dx},${object.y + dy}`);
+    }
+  }
+  const rooms = new Map(snapshot.rooms.map((room) => [room.id, room]));
+  return snapshot.workstations.filter((station) => {
+    if (assigned.has(station.id)) return true;
+    const room = rooms.get(station.room_id);
+    if (!room || !deskZones.has(room.zone_type)) return false;
+    return !objectTiles.has(`${station.x},${station.y}`);
+  });
+}
+
+function createEngine(
+  host: HTMLDivElement,
+  overlay: HTMLDivElement,
+  callbacks: { current: Callbacks },
+  initialMode: ViewMode,
+  onView: (floor: number, mode: ViewMode, room: RoomFocus | null) => void,
+): Engine {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.domElement.style.display = "block";
+  renderer.domElement.style.touchAction = "none";
+  renderer.domElement.setAttribute("aria-label", "AI Business City 3D office");
+  host.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 400);
+  const offset = new THREE.Vector3(1, 1.05, 1).normalize().multiplyScalar(80);
+  const target = new THREE.Vector3();
+  const desiredTarget = new THREE.Vector3();
+  const viewHeight = 16;
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xd9e1ea, 1.35));
+  const sun = new THREE.DirectionalLight(0xfff4e6, 2.1);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 4;
+  scene.add(sun, sun.target);
+  const fill = new THREE.DirectionalLight(0xe8f1ff, 0.55);
+  fill.position.set(30, 25, 60);
+  scene.add(fill);
+
+  const floorGroups: THREE.Group[] = [];
+  const peopleGroups: THREE.Group[] = [];
+  let layout: BuildingLayout | null = null;
+  let snapshot: OfficeSnapshot | null = null;
+  let activeFloor = 1;
+  let selectedEmployee: string | null = null;
+  let selectedRoom: string | null = null;
+  let hovered: string | null = null;
+  let seats = new Map<string, { floor: number; x: number; y: number }>();
+  let screens: { mesh: THREE.InstancedMesh; byStation: Map<string, number[]> }[] = [];
+  let leds: THREE.InstancedMesh[] = [];
+  let roomOutline: THREE.LineLoop | null = null;
+  /** Room tags; world.y is relative to the room's floor, which moves when the view mode changes. */
+  const roomLabels: { el: HTMLDivElement; floor: number; world: THREE.Vector3 }[] = [];
+  const floorTags: { el: HTMLDivElement; floor: number; world: THREE.Vector3 }[] = [];
+  const people = new Map<string, PersonView>();
+  const timer = new THREE.Timer();
+  let time = 0;
+  let disposed = false;
+  let frame = 0;
+
+  let mode: ViewMode = initialMode;
+  let focusRoomId: string | null = null;
+  /** Current vertical distance between floors; eases towards desiredGap when the mode changes. */
+  let gap = FLOOR_GAP;
+  let desiredGap = FLOOR_GAP;
+  let stackGap = FLOOR_GAP;
+  let desiredZoom: number | null = null;
+  const sunOffset = new THREE.Vector3(-14, 26, 10);
+
+  const floorY = (level: number) => level * gap;
+
+  // glass lift shafts linking the floors in the stacked view
+  const shaftGroup = new THREE.Group();
+  scene.add(shaftGroup);
+  const shaftMaterial = new THREE.MeshStandardMaterial({ color: 0xa9c4dc, transparent: true, opacity: 0.22, roughness: 0.1, depthWrite: false });
+  const shaftFrameMaterial = mat(0x8d969e, { roughness: 0.3, metalness: 0.6 });
+
+  // ---------------------------------------------------------------- camera
+
+  const resize = () => {
+    const width = Math.max(host.clientWidth, 1);
+    const height = Math.max(host.clientHeight, 1);
+    renderer.setSize(width, height, false);
+    renderer.domElement.style.width = `${width}px`;
+    renderer.domElement.style.height = `${height}px`;
+    const aspect = width / height;
+    camera.left = (-viewHeight * aspect) / 2;
+    camera.right = (viewHeight * aspect) / 2;
+    camera.top = viewHeight / 2;
+    camera.bottom = -viewHeight / 2;
+    camera.updateProjectionMatrix();
+  };
+
+  const placeCamera = () => {
+    camera.position.copy(target).add(offset);
+    camera.lookAt(target);
+    sun.position.copy(target).add(sunOffset);
+    sun.target.position.copy(target);
+  };
+
+  const floorCorners = (level: number, floorGap: number) => {
+    const plan = layout!.floors[level];
+    const y = level * floorGap;
+    return [
+      [0, 0],
+      [plan.width, 0],
+      [0, plan.height],
+      [plan.width, plan.height],
+    ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z), new THREE.Vector3(x, y + 2.3, z)]);
+  };
+
+  /** Zoom that fits `points` around `center`, measured with the camera at zoom 1. */
+  const measureZoom = (points: THREE.Vector3[], center: THREE.Vector3) => {
+    const saveTarget = target.clone();
+    const saveZoom = camera.zoom;
+    target.copy(center);
+    camera.zoom = 1;
+    placeCamera();
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    let maxX = 0;
+    let maxY = 0;
+    for (const point of points) {
+      const p = point.clone().project(camera);
+      maxX = Math.max(maxX, Math.abs(p.x));
+      maxY = Math.max(maxY, Math.abs(p.y));
+    }
+    target.copy(saveTarget);
+    camera.zoom = saveZoom;
+    camera.updateProjectionMatrix();
+    placeCamera();
+    return 0.92 / Math.max(maxX, maxY, 0.01);
+  };
+
+  /** Zoom at which the current view fits; zoom limits are relative to it. */
+  let baseZoom = 1;
+  /** Zoom at which a single floor fits; name cards appear when zoomed in past it. */
+  let detailZoom = 1;
+
+  const fitView = (instant: boolean) => {
+    if (!layout) return;
+    const focused = mode === "room" && focusRoomId ? layout.rooms.get(focusRoomId) : undefined;
+    if (focused) {
+      const y = focused.floor * FLOOR_GAP;
+      const points = [
+        [focused.x, focused.y],
+        [focused.x + focused.width, focused.y],
+        [focused.x, focused.y + focused.height],
+        [focused.x + focused.width, focused.y + focused.height],
+      ].flatMap(([x, z]) => [new THREE.Vector3(x, y, z), new THREE.Vector3(x, y + 1.6, z)]);
+      const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+      center.y = y;
+      // a little tighter than a full fit: the room fills the view, its neighbours peek in at the edges
+      const zoom = measureZoom(points, center) * 0.9;
+      const single = floorCorners(focused.floor, FLOOR_GAP);
+      detailZoom = measureZoom(single, new THREE.Box3().setFromPoints(single).getCenter(new THREE.Vector3()));
+      baseZoom = zoom;
+      desiredTarget.copy(center);
+      desiredZoom = zoom;
+      if (instant) {
+        target.copy(center);
+        camera.zoom = zoom;
+        camera.updateProjectionMatrix();
+        placeCamera();
+      }
+      return;
+    }
+    const levels = mode === "stack" ? layout.floors.map((_, level) => level) : [activeFloor];
+    const floorGap = mode === "stack" ? stackGap : FLOOR_GAP;
+    const points = levels.flatMap((level) => floorCorners(level, floorGap));
+    const center = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+    if (mode !== "stack") center.y = activeFloor * floorGap;
+    const zoom = measureZoom(points, center);
+    const single = floorCorners(activeFloor, floorGap);
+    detailZoom = mode !== "stack" ? zoom : measureZoom(single, new THREE.Box3().setFromPoints(single).getCenter(new THREE.Vector3()));
+    baseZoom = zoom;
+    desiredTarget.copy(center);
+    desiredZoom = zoom;
+    if (instant) {
+      target.copy(center);
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+      placeCamera();
+    }
+  };
+
+  /**
+   * Distance between floors in the stacked view, chosen so an upper floor's front corner sits above
+   * the lower floor's back wall on screen: the floors never overlap, whatever their size.
+   */
+  const computeStackGap = (plans: BuildingLayout["floors"]) => {
+    const dir = offset.clone().normalize();
+    const slope = dir.y / Math.hypot(dir.x, dir.z) / Math.SQRT2;
+    let needed = FLOOR_GAP;
+    for (const plan of plans.slice(1)) needed = Math.max(needed, 2.3 + (plan.width + plan.height) * slope + 3);
+    return needed;
+  };
+
+  // ---------------------------------------------------------------- scene building
+
+  const clearFloors = () => {
+    for (const group of floorGroups) {
+      // people live in their own groups and survive a rebuild
+      for (const peopleGroup of peopleGroups) if (peopleGroup?.parent === group) group.remove(peopleGroup);
+      scene.remove(group);
+      group.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        mesh.geometry?.dispose();
+      });
+    }
+    floorGroups.length = 0;
+    for (const label of roomLabels) label.el.remove();
+    roomLabels.length = 0;
+    for (const tag of floorTags) tag.el.remove();
+    floorTags.length = 0;
+    for (const shaft of [...shaftGroup.children]) {
+      shaftGroup.remove(shaft);
+      shaft.traverse((object) => (object as THREE.Mesh).geometry?.dispose());
+    }
+    screens = [];
+    leds = [];
+  };
+
+  const buildFloors = (data: OfficeSnapshot) => {
+    clearFloors();
+    layout = buildLayout(data);
+    const rooms = new Map(data.rooms.map((room) => [room.id, room]));
+    const stations = stationsToDraw(data);
+    seats = new Map();
+
+    layout.floors.forEach((plan, level) => {
+      const group = new THREE.Group();
+      group.position.y = floorY(level);
+      scene.add(group);
+      floorGroups[level] = group;
+      if (!peopleGroups[level]) {
+        peopleGroups[level] = new THREE.Group();
+      }
+      group.add(peopleGroups[level]);
+
+      // slab + floors
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(plan.width + 0.6, 0.3, plan.height + 0.6), mat(0xe4e2dd, { roughness: 0.8 }));
+      slab.position.set(plan.width / 2, -0.15, plan.height / 2);
+      slab.receiveShadow = true;
+      group.add(slab);
+      const corridorTexture = tileTexture().clone();
+      corridorTexture.repeat.set(plan.width, plan.height);
+      corridorTexture.needsUpdate = true;
+      const corridor = new THREE.Mesh(
+        new THREE.PlaneGeometry(plan.width, plan.height),
+        new THREE.MeshStandardMaterial({ map: corridorTexture, roughness: 0.32, metalness: 0.02 }),
+      );
+      corridor.rotation.x = -Math.PI / 2;
+      corridor.position.set(plan.width / 2, 0.002, plan.height / 2);
+      corridor.receiveShadow = true;
+      group.add(corridor);
+
+      const batch = new StaticBatch();
+      const ledPositions: THREE.Vector3[] = [];
+      const slots: { stationId: string; slot: ScreenSlot }[] = [];
+
+      for (const placed of plan.rooms) {
+        const room = placed.room;
+        const accent = parseColor(room.color, 0x5eead4);
+        const wood = ["lobby", "lounge", "meeting", "office"].includes(room.zone_type);
+        let material: THREE.MeshStandardMaterial;
+        if (wood) {
+          const texture = woodTexture().clone();
+          texture.repeat.set(placed.width / 2, placed.height / 2);
+          texture.needsUpdate = true;
+          material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.42 });
+        } else if (room.zone_type === "infrastructure") {
+          material = new THREE.MeshStandardMaterial({ color: 0xcfd4da, roughness: 0.5 });
+        } else {
+          const texture = carpetTexture(mixColor(0xf1ebe0, accent, 0.08)).clone();
+          texture.repeat.set(placed.width / 3, placed.height / 3);
+          texture.needsUpdate = true;
+          material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.95 });
+        }
+        const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(placed.width, placed.height), material);
+        roomFloor.rotation.x = -Math.PI / 2;
+        roomFloor.position.set(placed.x + placed.width / 2, 0.006, placed.y + placed.height / 2);
+        roomFloor.receiveShadow = true;
+        group.add(roomFloor);
+        // accent strip along the front edge
+        batch.box(placed.width, 0.012, 0.08, mat(accent, { roughness: 0.6 }), placed.x + placed.width / 2, 0.006, placed.y + placed.height - 0.04, { shadow: false });
+
+        const gaps = { n: new Set<number>(), s: new Set<number>(), w: new Set<number>(), e: new Set<number>() };
+        for (const door of placed.doors) {
+          if (door.y === placed.y) gaps.n.add(door.x - placed.x);
+          if (door.y === placed.y + placed.height - 1) gaps.s.add(door.x - placed.x);
+          if (door.x === placed.x) gaps.w.add(door.y - placed.y);
+          if (door.x === placed.x + placed.width - 1) gaps.e.add(door.y - placed.y);
+        }
+        glassWall(batch, placed.x, placed.y, placed.x + placed.width, placed.y, gaps.n);
+        glassWall(batch, placed.x, placed.y + placed.height, placed.x + placed.width, placed.y + placed.height, gaps.s);
+        glassWall(batch, placed.x, placed.y, placed.x, placed.y + placed.height, gaps.w);
+        glassWall(batch, placed.x + placed.width, placed.y, placed.x + placed.width, placed.y + placed.height, gaps.e);
+
+        for (const object of data.objects.filter((item) => item.room_id === room.id)) {
+          const ox = placed.x + (object.x - room.x);
+          const oz = placed.y + (object.y - room.y);
+          const coveredByDesk = stations.some(
+            (station) =>
+              station.room_id === room.id &&
+              data.employees.some((employee) => employee.workstation_id === station.id) &&
+              station.x >= object.x && station.x < object.x + object.width &&
+              station.y >= object.y && station.y < object.y + object.height,
+          );
+          if (coveredByDesk && object.width * object.height === 1) continue;
+          roomObject(batch, object, ox, oz, room, ledPositions);
+        }
+
+        // room name tag
+        const el = document.createElement("div");
+        el.className =
+          "pointer-events-auto absolute left-0 top-0 flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-black/5 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-md backdrop-blur transition hover:scale-105";
+        el.innerHTML = `<span style="background:${room.color}" class="inline-block size-2 rounded-full"></span>${room.name}`;
+        el.addEventListener("click", (event) => {
+          event.stopPropagation();
+          callbacks.current.onSelectRoom(room.id);
+          callbacks.current.onSelectEmployee(null);
+        });
+        // above activity badges (no z-index), below name cards (10/20)
+        el.style.zIndex = "5";
+        overlay.appendChild(el);
+        roomLabels.push({ el, floor: level, world: new THREE.Vector3(placed.x + placed.width / 2, 0.05, placed.y + placed.height + 0.45) });
+      }
+
+      for (const station of stations) {
+        const point = stationInLayout(layout!, station);
+        if (!point || point.floor !== level) continue;
+        const room = rooms.get(station.room_id);
+        const accent = parseColor(room?.color, 0x5eead4);
+        const divider = room?.zone_type === "department";
+        for (const slot of workstation(batch, point.x, point.y, hashString(station.key), accent, divider)) {
+          slots.push({ stationId: station.id, slot });
+        }
+        seats.set(station.id, { floor: level, x: point.x + 0.5, y: point.y + 0.08 });
+      }
+
+      // outer walls on the two back sides, elevator by the entrance hall
+      outerWall(batch, 0, 0, plan.width, 0, new Set([1, 2]));
+      outerWall(batch, 0, 0, 0, plan.height);
+      elevator(batch, plan.elevator.x, 0);
+      batch.build(group);
+
+      // floor name tag at the left corner, shown in the stacked view
+      const tag = document.createElement("div");
+      tag.className =
+        "pointer-events-auto absolute left-0 top-0 cursor-pointer whitespace-nowrap rounded-lg bg-slate-900/85 px-3 py-1.5 text-[12px] font-bold text-white shadow-lg backdrop-blur transition hover:bg-teal-600";
+      tag.textContent = plan.name;
+      tag.title = "Lihat lantai ini lebih rinci";
+      tag.addEventListener("click", (event) => {
+        event.stopPropagation();
+        activeFloor = level;
+        setMode("detail");
+      });
+      overlay.appendChild(tag);
+      floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, plan.height + 0.6) });
+
+      // glass lift shaft from the floor below up to this floor's lift
+      if (level > 0) {
+        const shaft = new THREE.Group();
+        shaft.userData.level = level;
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1, 0.9), shaftMaterial);
+        glass.position.set(plan.elevator.x + 0.5, 0.5, 0.45);
+        shaft.add(glass);
+        for (const [dx, dz] of [
+          [-0.7, 0],
+          [0.7, 0],
+          [-0.7, 0.9],
+          [0.7, 0.9],
+        ]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1, 0.05), shaftFrameMaterial);
+          post.position.set(plan.elevator.x + 0.5 + dx, 0.5, dz);
+          shaft.add(post);
+        }
+        shaft.visible = false;
+        shaftGroup.add(shaft);
+      }
+
+      // glowing screens as one instanced mesh per floor
+      const screenMesh = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+        Math.max(slots.length, 1),
+      );
+      const byStation = new Map<string, number[]>();
+      const matrix = new THREE.Matrix4();
+      slots.forEach(({ stationId, slot }, index) => {
+        matrix.compose(slot.position, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, slot.ry, 0)), new THREE.Vector3(slot.width, slot.height, 1));
+        screenMesh.setMatrixAt(index, matrix);
+        screenMesh.setColorAt(index, new THREE.Color(0x1b2430));
+        const list = byStation.get(stationId) ?? [];
+        list.push(index);
+        byStation.set(stationId, list);
+      });
+      screenMesh.count = slots.length;
+      group.add(screenMesh);
+      screens[level] = { mesh: screenMesh, byStation };
+
+      if (ledPositions.length > 0) {
+        const ledMesh = new THREE.InstancedMesh(
+          new THREE.SphereGeometry(0.018, 6, 4),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+          ledPositions.length,
+        );
+        ledPositions.forEach((position, index) => {
+          matrix.makeTranslation(position.x, position.y, position.z);
+          ledMesh.setMatrixAt(index, matrix);
+          ledMesh.setColorAt(index, new THREE.Color(0x34d399));
+        });
+        group.add(ledMesh);
+        leds.push(ledMesh);
+      }
+    });
+
+    // shadow camera covers the largest floor
+    const span = Math.max(...layout.floors.map((plan) => Math.max(plan.width, plan.height))) * 0.85 + 4;
+    sun.shadow.camera.left = -span;
+    sun.shadow.camera.right = span;
+    sun.shadow.camera.top = span;
+    sun.shadow.camera.bottom = -span;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 120;
+    sun.shadow.camera.updateProjectionMatrix();
+    stackGap = computeStackGap(layout.floors);
+    desiredGap = mode === "stack" ? stackGap : FLOOR_GAP;
+    applyGap();
+    applyFloorVisibility();
+    updateRoomOutline();
+  };
+
+  const applyFloorVisibility = () => {
+    floorGroups.forEach((group, level) => {
+      group.visible = mode === "stack" || level <= activeFloor;
+    });
+    shaftGroup.visible = mode === "stack";
+  };
+
+  /** Move floors (and lift shafts) to the current gap. */
+  const applyGap = () => {
+    floorGroups.forEach((group, level) => {
+      group.position.y = floorY(level);
+    });
+    for (const shaft of shaftGroup.children) {
+      const level = shaft.userData.level as number;
+      const bottom = floorY(level - 1) + 2.3;
+      const height = floorY(level) - 0.3 - bottom;
+      shaft.visible = height > 0.5;
+      shaft.position.y = bottom;
+      shaft.scale.y = Math.max(height, 0.01);
+    }
+  };
+
+  const updateRoomOutline = () => {
+    if (roomOutline) {
+      roomOutline.parent?.remove(roomOutline);
+      roomOutline.geometry.dispose();
+      roomOutline = null;
+    }
+    if (!layout || !selectedRoom) return;
+    const placed = layout.rooms.get(selectedRoom);
+    if (!placed) return;
+    const points = [
+      new THREE.Vector3(placed.x, 0.03, placed.y),
+      new THREE.Vector3(placed.x + placed.width, 0.03, placed.y),
+      new THREE.Vector3(placed.x + placed.width, 0.03, placed.y + placed.height),
+      new THREE.Vector3(placed.x, 0.03, placed.y + placed.height),
+    ];
+    roomOutline = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: placed.room.color, linewidth: 2 }),
+    );
+    floorGroups[placed.floor]?.add(roomOutline);
+  };
+
+  // ---------------------------------------------------------------- people
+
+  const makeCard = () => {
+    const card = document.createElement("div");
+    card.className =
+      "pointer-events-none absolute left-0 top-0 min-w-[120px] max-w-[190px] rounded-xl border border-black/5 bg-white/95 px-2.5 py-1.5 text-left shadow-lg backdrop-blur";
+    const badge = document.createElement("div");
+    badge.className =
+      "pointer-events-none absolute left-0 top-0 flex size-6 items-center justify-center rounded-full border border-black/5 bg-white/95 text-[12px] shadow-md";
+    overlay.appendChild(card);
+    overlay.appendChild(badge);
+    return { card, badge };
+  };
+
+  const fillCard = (view: PersonView, employee: OfficeEmployee) => {
+    const color = STATE_COLORS[view.state] ?? "#94a3b8";
+    const activity = employee.current_task?.title || STATE_LABELS[view.state] || view.state;
+    const name = employee.name.split(" ")[0] || employee.name;
+    view.card.innerHTML = `
+      <div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-800">
+        <span class="inline-block size-2 shrink-0 rounded-full" style="background:${color}"></span>
+        <span class="truncate">${name.replace(/</g, "&lt;")}</span>
+      </div>
+      <div class="truncate text-[10px] text-slate-500">${activity.replace(/</g, "&lt;")}</div>`;
+    view.badge.textContent = STATE_EMOJI[view.state] ?? "";
+  };
+
+  const isSeated = (view: PersonView) => {
+    if (!view.workstationId || view.legs.length > 0 || view.liftTimer > 0) return false;
+    const seat = seats.get(view.workstationId);
+    if (!seat || seat.floor !== view.floor) return false;
+    return Math.abs(seat.x - view.pos.x) < 0.35 && Math.abs(seat.y - view.pos.y) < 0.35;
+  };
+
+  const attach = (view: PersonView, floor: number) => {
+    view.floor = floor;
+    peopleGroups[floor]?.add(view.rig.root);
+  };
+
+  /**
+   * The backend parks a working employee on the front half of their desk tile; in 3D the chair is
+   * behind the desk (sitters face the camera), so any goal on one's own desk tile becomes the chair.
+   */
+  const toSeat = (workstationId: string | null, goal: FloorPoint): FloorPoint => {
+    const seat = workstationId ? seats.get(workstationId) : undefined;
+    if (!seat || seat.floor !== goal.floor) return goal;
+    if (Math.floor(goal.x) !== Math.floor(seat.x) || Math.floor(goal.y) !== Math.floor(seat.y)) return goal;
+    return { floor: seat.floor, x: seat.x, y: seat.y };
+  };
+
+  const buildFigure = (employeeId: string, character: ReturnType<typeof characterFor>) => {
+    const rig = makePerson(lookForCharacter(character.id), { female: character.gender === "female", seed: hashString(employeeId) });
+    rig.hit.userData.employeeId = employeeId;
+    return rig;
+  };
+
+  const syncPeople = (data: OfficeSnapshot) => {
+    if (!layout) return;
+    const ids = new Set(data.employees.map((employee) => employee.id));
+    for (const [id, view] of people) {
+      if (!ids.has(id)) {
+        view.rig.root.removeFromParent();
+        view.card.remove();
+        view.badge.remove();
+        people.delete(id);
+      }
+    }
+    for (const employee of data.employees) {
+      const position = employee.position;
+      const here = toLayout(data, layout, position?.x ?? 0, position?.y ?? 0);
+      let view = people.get(employee.id);
+      const character = characterFor(employee);
+      if (view && view.characterId !== character.id) {
+        // the owner picked another character: swap the figure, keep position and route
+        const parent = view.rig.root.parent;
+        const rotation = view.rig.root.rotation.y;
+        view.rig.root.removeFromParent();
+        view.rig = buildFigure(employee.id, character);
+        view.rig.root.rotation.y = rotation;
+        parent?.add(view.rig.root);
+        view.characterId = character.id;
+      }
+      if (!view) {
+        const rig = buildFigure(employee.id, character);
+        const { card, badge } = makeCard();
+        view = {
+          id: employee.id,
+          rig,
+          floor: here.floor,
+          pos: { x: here.x, y: here.y },
+          legs: [],
+          liftTimer: 0,
+          target: null,
+          state: "IDLE",
+          workstationId: employee.workstation_id,
+          heading: Math.PI,
+          phase: Math.random() * Math.PI * 2,
+          walk: 0,
+          card,
+          badge,
+          characterId: character.id,
+        };
+        people.set(employee.id, view);
+        attach(view, here.floor);
+      }
+      const tx = position?.target_x ?? position?.x ?? 0;
+      const ty = position?.target_y ?? position?.y ?? 0;
+      if (!view.target || Math.abs(view.target.x - tx) > 0.01 || Math.abs(view.target.y - ty) > 0.01) {
+        const first = view.target === null;
+        view.target = { x: tx, y: ty };
+        const goal: FloorPoint = toSeat(employee.workstation_id, toLayout(data, layout, tx, ty));
+        if (first && !position?.is_moving) {
+          attach(view, goal.floor);
+          view.pos = { x: goal.x, y: goal.y };
+          view.legs = [];
+        } else {
+          view.legs = planRoute(layout, { floor: view.floor, x: view.pos.x, y: view.pos.y }, goal);
+        }
+      }
+      view.workstationId = employee.workstation_id;
+      view.state = employee.state?.state || "IDLE";
+      fillCard(view, employee);
+    }
+    paintScreens();
+  };
+
+  const paintScreens = () => {
+    const busy = new Map<string, number>();
+    for (const view of people.values()) {
+      if (!view.workstationId || !isSeated(view)) continue;
+      const color = view.state === "IDLE" || view.state === "PAUSED" ? "#9fc9e8" : STATE_COLORS[view.state] ?? "#5eead4";
+      busy.set(view.workstationId, new THREE.Color(color).getHex());
+    }
+    const color = new THREE.Color();
+    for (const floor of screens) {
+      if (!floor) continue;
+      for (const [stationId, indices] of floor.byStation) {
+        const glow = busy.get(stationId);
+        for (const index of indices) {
+          if (glow === undefined) color.setHex(0x1b2430);
+          else color.setHex(glow).lerp(new THREE.Color(0xffffff), 0.25 + 0.12 * Math.sin(time * 3 + index));
+          floor.mesh.setColorAt(index, color);
+        }
+      }
+      if (floor.mesh.instanceColor) floor.mesh.instanceColor.needsUpdate = true;
+    }
+  };
+
+  const animatePerson = (view: PersonView, dt: number) => {
+    const rig = view.rig;
+    let moving = false;
+    if (view.liftTimer > 0) {
+      view.liftTimer -= dt;
+      rig.root.visible = false;
+      if (view.liftTimer <= 0) {
+        const next = view.legs[0];
+        if (next) {
+          attach(view, next.floor);
+          const plan = layout!.floors[next.floor];
+          view.pos = { x: plan.elevator.x + 0.5, y: plan.elevator.y + 0.6 };
+        }
+        rig.root.visible = true;
+      }
+    } else if (view.legs.length > 0) {
+      const leg = view.legs[0];
+      if (leg.floor !== view.floor) {
+        view.liftTimer = ELEVATOR_SECONDS;
+      } else if (leg.path.length === 0) {
+        view.legs.shift();
+        if (view.legs.length > 0) view.liftTimer = ELEVATOR_SECONDS;
+      } else {
+        moving = true;
+        let remaining = WALK_SPEED * dt;
+        while (remaining > 0 && leg.path.length > 0) {
+          const next = leg.path[0];
+          const dx = next.x - view.pos.x;
+          const dy = next.y - view.pos.y;
+          const distance = Math.hypot(dx, dy);
+          if (distance > 0.001) view.heading = Math.atan2(dx, dy);
+          if (distance <= remaining) {
+            view.pos = { x: next.x, y: next.y };
+            leg.path.shift();
+            remaining -= distance;
+          } else {
+            view.pos = { x: view.pos.x + (dx / distance) * remaining, y: view.pos.y + (dy / distance) * remaining };
+            remaining = 0;
+          }
+        }
+        if (leg.path.length === 0) {
+          view.legs.shift();
+          if (view.legs.length > 0) view.liftTimer = ELEVATOR_SECONDS;
+        }
+      }
+    }
+
+    const seated = isSeated(view);
+    const t = time + view.phase;
+    rig.root.position.set(view.pos.x, 0, view.pos.y);
+    let heading = view.heading;
+    if (seated) heading = 0; // desks face the camera
+    else if (!moving) heading = Math.PI / 4; // standing still: turn toward the camera to show the outfit
+    // smooth turn
+    const current = rig.root.rotation.y;
+    let delta = heading - current;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    rig.root.rotation.y = current + delta * Math.min(1, dt * 10);
+
+    for (const prop of rig.props) prop.visible = !seated;
+    if (rig.skirt) rig.skirt.rotation.x = seated ? -1.35 : 0;
+
+    if (seated) {
+      const typing = TYPING.has(view.state);
+      const thinking = view.state === "THINKING";
+      rig.root.position.z = view.pos.y + 0.02;
+      rig.hips.position.y = SEAT_HEIGHT + 0.06;
+      // thighs on the seat, knees bent so the shins drop towards the floor
+      rig.legL.rotation.x = -Math.PI / 2 + 0.12;
+      rig.legR.rotation.x = -Math.PI / 2 + 0.08;
+      rig.shinL.rotation.x = Math.PI / 2 - 0.05;
+      rig.shinR.rotation.x = Math.PI / 2 + 0.05;
+      // lean in to the desk; elbows bent, hands on the keyboard
+      rig.spine.rotation.x = typing ? 0.1 : 0.03;
+      const tap = typing ? 0.12 : 0;
+      rig.armL.rotation.x = -0.55 + Math.sin(t * 15) * tap * 0.4;
+      rig.armR.rotation.x = -0.55 + Math.sin(t * 15 + 1.9) * tap * 0.4;
+      rig.foreL.rotation.x = -0.95 + Math.sin(t * 15) * tap;
+      rig.foreR.rotation.x = -0.95 + Math.sin(t * 15 + 1.9) * tap;
+      if (thinking) {
+        // one hand up to the chin
+        rig.armR.rotation.x = -0.9;
+        rig.foreR.rotation.x = -2.0;
+      }
+      rig.head.rotation.x = thinking ? -0.12 + Math.sin(t) * 0.05 : typing ? 0.12 : 0.04;
+      rig.head.rotation.y = thinking ? Math.sin(t * 0.7) * 0.25 : typing ? Math.sin(t * 0.4) * 0.06 : 0;
+      rig.body.position.y = Math.sin(t * 1.5) * 0.004;
+    } else if (moving) {
+      view.walk += dt * 9;
+      const swing = Math.sin(view.walk);
+      rig.hips.position.y = 0.415 + Math.abs(Math.cos(view.walk)) * 0.025;
+      rig.legL.rotation.x = swing * 0.5;
+      rig.legR.rotation.x = -swing * 0.5;
+      // the trailing leg bends at the knee
+      rig.shinL.rotation.x = Math.max(0, -swing) * 0.7 + 0.05;
+      rig.shinR.rotation.x = Math.max(0, swing) * 0.7 + 0.05;
+      rig.spine.rotation.x = 0.05;
+      rig.armL.rotation.x = -swing * 0.5;
+      rig.armR.rotation.x = rig.holding ? -0.15 + swing * 0.08 : swing * 0.5;
+      rig.foreL.rotation.x = -0.35;
+      rig.foreR.rotation.x = rig.holding ? -1.15 : -0.35;
+      rig.head.rotation.set(0, 0, 0);
+      rig.body.position.y = 0;
+    } else {
+      rig.hips.position.y = 0.42;
+      rig.legL.rotation.x = 0;
+      rig.legR.rotation.x = 0;
+      rig.shinL.rotation.x = 0;
+      rig.shinR.rotation.x = 0;
+      rig.spine.rotation.x = Math.sin(t * 1.6) * 0.015;
+      rig.armL.rotation.x = Math.sin(t * 1.3) * 0.04;
+      rig.armR.rotation.x = -Math.sin(t * 1.3) * 0.04;
+      rig.foreL.rotation.x = -0.15;
+      // standing with something in hand: hold it up in front, glancing at it now and then
+      rig.foreR.rotation.x = rig.holding ? -1.25 + Math.sin(t * 0.9) * 0.05 : -0.15;
+      if (rig.holding) rig.armR.rotation.x = -0.2;
+      rig.head.rotation.x = 0;
+      rig.head.rotation.y = Math.sin(t * 0.5) * 0.2;
+      rig.body.position.y = 0;
+    }
+    rig.ring.visible = view.id === selectedEmployee;
+  };
+
+  // ---------------------------------------------------------------- overlay
+
+  const projected = new THREE.Vector3();
+  const updateOverlay = () => {
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    const toScreen = (world: THREE.Vector3) => {
+      projected.copy(world).project(camera);
+      return { x: (projected.x * 0.5 + 0.5) * width, y: (-projected.y * 0.5 + 0.5) * height, inside: Math.abs(projected.x) < 1.1 && Math.abs(projected.y) < 1.1 };
+    };
+    const shown = (floor: number) => mode === "stack" || floor === activeFloor;
+    const at = new THREE.Vector3();
+    for (const label of roomLabels) {
+      const visible = shown(label.floor);
+      const p = toScreen(at.copy(label.world).setY(label.world.y + floorY(label.floor)));
+      label.el.style.display = visible && p.inside ? "flex" : "none";
+      if (visible) label.el.style.transform = `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)`;
+    }
+    for (const tag of floorTags) {
+      const visible = mode === "stack";
+      const p = toScreen(at.copy(tag.world).setY(floorY(tag.floor)));
+      tag.el.style.display = visible && p.inside ? "block" : "none";
+      if (visible) tag.el.style.transform = `translate(-100%, -50%) translate(${p.x}px, ${p.y}px)`;
+    }
+    const showCards = camera.zoom >= detailZoom * CARD_ZOOM;
+    const focusedRoom = mode === "room" && focusRoomId ? layout?.rooms.get(focusRoomId) : undefined;
+    const head = new THREE.Vector3();
+    for (const view of people.values()) {
+      const onFloor = shown(view.floor) && view.rig.root.visible;
+      const seated = isSeated(view);
+      head.set(view.pos.x, floorY(view.floor) + (seated ? 1.42 : 1.55), view.pos.y);
+      const p = toScreen(head);
+      const focus = view.id === selectedEmployee || view.id === hovered;
+      // zoomed in, everyone wears a "name · activity" bubble, like a life-sim game; in the room view
+      // only the focused room's people do, neighbours keep the small activity badge
+      const inRoom =
+        !focusedRoom ||
+        (view.floor === focusedRoom.floor &&
+          view.pos.x >= focusedRoom.x && view.pos.x <= focusedRoom.x + focusedRoom.width &&
+          view.pos.y >= focusedRoom.y && view.pos.y <= focusedRoom.y + focusedRoom.height);
+      const wantsCard = onFloor && p.inside && (focus || (showCards && inRoom));
+      const wantsBadge = onFloor && p.inside && !wantsCard && Boolean(STATE_EMOJI[view.state]);
+      view.card.style.display = wantsCard ? "block" : "none";
+      view.badge.style.display = wantsBadge ? "flex" : "none";
+      const bob = Math.sin(time * 2 + view.phase) * 2;
+      if (wantsCard) {
+        view.card.style.transform = `translate(-50%, -100%) translate(${p.x}px, ${p.y + bob}px)`;
+        view.card.style.zIndex = focus ? "20" : "10";
+        view.card.style.outline = view.id === selectedEmployee ? "2px solid #14b8a6" : "none";
+      }
+      if (wantsBadge) view.badge.style.transform = `translate(-50%, -100%) translate(${p.x}px, ${p.y + bob}px)`;
+    }
+  };
+
+  // ---------------------------------------------------------------- input
+
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const setPointer = (event: PointerEvent | MouseEvent) => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+  };
+  const pickPerson = () => {
+    const hits = raycaster.intersectObjects(
+      [...people.values()]
+        .filter((view) => (mode === "stack" || view.floor === activeFloor) && view.rig.root.visible)
+        .map((view) => view.rig.hit),
+      false,
+    );
+    return (hits[0]?.object.userData.employeeId as string | undefined) ?? null;
+  };
+
+  let dragging = false;
+  let dragDistance = 0;
+  let last = { x: 0, y: 0 };
+  const canvas = renderer.domElement;
+
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0) return;
+    dragging = true;
+    dragDistance = 0;
+    last = { x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    if (dragging) {
+      const dx = event.clientX - last.x;
+      const dy = event.clientY - last.y;
+      last = { x: event.clientX, y: event.clientY };
+      dragDistance += Math.hypot(dx, dy);
+      if (dragDistance > 4) {
+        const worldPerPixel = (camera.top - camera.bottom) / camera.zoom / Math.max(host.clientHeight, 1);
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).setY(0).normalize();
+        const up = new THREE.Vector3(-1, 0, -1).normalize();
+        const pitch = Math.asin(offset.clone().normalize().y);
+        target.addScaledVector(right, -dx * worldPerPixel);
+        target.addScaledVector(up, (dy * worldPerPixel) / Math.sin(pitch));
+        desiredTarget.copy(target);
+        placeCamera();
+      }
+      return;
+    }
+    setPointer(event);
+    const id = pickPerson();
+    if (id !== hovered) {
+      hovered = id;
+      canvas.style.cursor = id ? "pointer" : "grab";
+    }
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    if (dragDistance > 5 || !layout) return;
+    setPointer(event);
+    const person = pickPerson();
+    if (person) {
+      const view = people.get(person);
+      const employee = snapshot?.employees.find((item) => item.id === person);
+      callbacks.current.onSelectEmployee(person);
+      callbacks.current.onSelectRoom(employee?.room_id ?? null);
+      if (view) selectedEmployee = person;
+      return;
+    }
+    // topmost floor whose slab the click lands on
+    const levels = mode === "stack" ? layout.floors.map((_, level) => level).reverse() : [activeFloor];
+    const hit = new THREE.Vector3();
+    for (const level of levels) {
+      const plan = layout.floors[level];
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY(level));
+      if (!raycaster.ray.intersectPlane(plane, hit)) continue;
+      if (hit.x < 0 || hit.z < 0 || hit.x > plan.width || hit.z > plan.height) continue;
+      const original = toOriginalTile(layout, level, Math.floor(hit.x), Math.floor(hit.z));
+      if (original) {
+        callbacks.current.onFloorClick(original.x, original.y);
+        return;
+      }
+      break;
+    }
+    callbacks.current.onSelectRoom(null);
+  };
+  const zoomBy = (factor: number) => {
+    const max = baseZoom * (mode === "stack" ? 14 : mode === "room" ? 4 : 9);
+    desiredZoom = Math.max(baseZoom * 0.6, Math.min(max, (desiredZoom ?? camera.zoom) * factor));
+  };
+  const onWheel = (event: WheelEvent) => {
+    event.preventDefault();
+    zoomBy(event.deltaY < 0 ? 1.12 : 1 / 1.12);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const element = event.target as HTMLElement | null;
+    if (element && (element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.tagName === "SELECT" || element.isContentEditable)) return;
+    if (event.key === "Escape") {
+      callbacks.current.onSelectEmployee(null);
+      callbacks.current.onSelectRoom(null);
+    } else if (event.key === "+" || event.key === "=") zoomBy(1.15);
+    else if (event.key === "-" || event.key === "_") zoomBy(1 / 1.15);
+    else if (event.key === "PageUp") setFloor(Math.min(activeFloor + 1, (layout?.floors.length ?? 1) - 1));
+    else if (event.key === "PageDown") setFloor(Math.max(activeFloor - 1, 0));
+    else if (event.key === "g" || event.key === "G") setMode(mode === "stack" ? "detail" : mode === "detail" ? "room" : "stack");
+    else if (mode === "room" && event.key === "ArrowRight") stepRoom(1);
+    else if (mode === "room" && event.key === "ArrowLeft") stepRoom(-1);
+  };
+  canvas.addEventListener("pointerdown", onPointerDown);
+  canvas.addEventListener("pointermove", onPointerMove);
+  canvas.addEventListener("pointerup", onPointerUp);
+  canvas.addEventListener("pointercancel", onPointerUp);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+  window.addEventListener("keydown", onKey);
+  canvas.style.cursor = "grab";
+
+  const observer = new ResizeObserver(() => {
+    resize();
+  });
+  observer.observe(host);
+  resize();
+
+  // ---------------------------------------------------------------- loop
+
+  let screenTick = 0;
+  let ledTick = 0;
+  const loop = () => {
+    if (disposed) return;
+    frame = requestAnimationFrame(loop);
+    timer.update();
+    const dt = Math.min(timer.getDelta(), 0.1);
+    time += dt;
+    target.lerp(desiredTarget, Math.min(1, dt * 6));
+    if (desiredZoom !== null && Math.abs(camera.zoom - desiredZoom) > 1e-4) {
+      camera.zoom += (desiredZoom - camera.zoom) * Math.min(1, dt * 8);
+      camera.updateProjectionMatrix();
+    }
+    if (gap !== desiredGap) {
+      gap += (desiredGap - gap) * Math.min(1, dt * 5);
+      if (Math.abs(desiredGap - gap) < 0.01) gap = desiredGap;
+      applyGap();
+    }
+    placeCamera();
+    for (const view of people.values()) animatePerson(view, dt);
+    screenTick += dt;
+    if (screenTick > 0.25) {
+      screenTick = 0;
+      paintScreens();
+    }
+    ledTick += dt;
+    if (ledTick > 0.3) {
+      ledTick = 0;
+      const color = new THREE.Color();
+      for (const mesh of leds) {
+        for (let i = 0; i < mesh.count; i += 1) {
+          const on = Math.sin(time * (2 + (i % 5)) + i * 1.7) > -0.2;
+          color.setHex(on ? (i % 3 === 2 ? 0xfbbf24 : 0x34d399) : 0x14532d);
+          mesh.setColorAt(i, color);
+        }
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
+    }
+    renderScene();
+    updateOverlay();
+  };
+
+  /**
+   * With floors pulled apart, one shadow map cannot serve them all (the upper slab would shade the
+   * floor below), so each floor is drawn in its own pass with the sun centred on it.
+   */
+  const renderScene = () => {
+    const levels = floorGroups.map((group, level) => (group.visible ? level : -1)).filter((level) => level >= 0);
+    if (!layout || gap <= FLOOR_GAP + 0.3 || levels.length < 2) {
+      renderer.render(scene, camera);
+      return;
+    }
+    renderer.autoClear = false;
+    renderer.clear();
+    const shaftsShown = shaftGroup.visible;
+    levels.forEach((level, index) => {
+      floorGroups.forEach((group, other) => {
+        group.visible = other === level;
+      });
+      shaftGroup.visible = shaftsShown && index === 0;
+      const plan = layout!.floors[level];
+      sun.target.position.set(plan.width / 2, floorY(level), plan.height / 2);
+      sun.position.copy(sun.target.position).add(sunOffset);
+      renderer.render(scene, camera);
+    });
+    for (const level of levels) floorGroups[level].visible = true;
+    shaftGroup.visible = shaftsShown;
+    renderer.autoClear = true;
+  };
+
+  // ---------------------------------------------------------------- rooms
+
+  /** Rooms in browsing order: departments upstairs first, then the common floor. */
+  const roomOrder = () => (layout ? [...layout.floors].reverse().flatMap((plan) => plan.rooms) : []);
+
+  const roomPeople = (roomId: string) => snapshot?.employees.filter((employee) => employee.room_id === roomId).length ?? 0;
+
+  /** The busiest room (optionally on one floor): where the camera starts. */
+  const busiestRoom = (floor?: number) => {
+    let best: string | null = null;
+    let most = -1;
+    for (const placed of roomOrder()) {
+      if (floor !== undefined && placed.floor !== floor) continue;
+      const count = roomPeople(placed.room.id);
+      if (count > most) {
+        most = count;
+        best = placed.room.id;
+      }
+    }
+    return best;
+  };
+
+  const notify = () => {
+    let room: RoomFocus | null = null;
+    const order = roomOrder();
+    const placed = mode === "room" && focusRoomId ? layout?.rooms.get(focusRoomId) : undefined;
+    if (placed && layout) {
+      room = {
+        id: placed.room.id,
+        name: placed.room.name,
+        color: placed.room.color,
+        floorName: layout.floors[placed.floor]?.name ?? "",
+        people: roomPeople(placed.room.id),
+        index: order.indexOf(placed),
+        total: order.length,
+      };
+    }
+    onView(activeFloor, mode, room);
+  };
+
+  const focusRoom = (roomId: string) => {
+    const placed = layout?.rooms.get(roomId);
+    if (!placed) return;
+    focusRoomId = roomId;
+    mode = "room";
+    desiredGap = FLOOR_GAP;
+    activeFloor = placed.floor;
+    applyFloorVisibility();
+    fitView(false);
+    notify();
+  };
+
+  function stepRoom(delta: number) {
+    const order = roomOrder();
+    if (order.length === 0) return;
+    const index = order.findIndex((placed) => placed.room.id === focusRoomId);
+    const next = order[(((index < 0 ? 0 : index) + delta) % order.length + order.length) % order.length];
+    focusRoom(next.room.id);
+  }
+
+  const setFloor = (floor: number) => {
+    if (!layout || !layout.floors[floor]) return;
+    if (mode === "stack") {
+      activeFloor = floor;
+      setMode("detail");
+      return;
+    }
+    if (mode === "room") {
+      const placed = focusRoomId ? layout.rooms.get(focusRoomId) : undefined;
+      if (placed?.floor === floor) return;
+      const roomId = busiestRoom(floor);
+      if (roomId) focusRoom(roomId);
+      return;
+    }
+    if (floor === activeFloor) return;
+    activeFloor = floor;
+    applyFloorVisibility();
+    fitView(false);
+    notify();
+  };
+
+  function setMode(next: ViewMode) {
+    if (!layout) {
+      mode = next;
+      return;
+    }
+    if (next === "room") {
+      const current = focusRoomId ? layout.rooms.get(focusRoomId) : undefined;
+      const roomId = current ? current.room.id : busiestRoom(activeFloor) ?? busiestRoom();
+      if (roomId) {
+        focusRoom(roomId);
+        return;
+      }
+      next = "detail";
+    }
+    mode = next;
+    desiredGap = mode === "stack" ? stackGap : FLOOR_GAP;
+    applyFloorVisibility();
+    fitView(false);
+    notify();
+  }
+
+  return {
+    setSnapshot(data, structural) {
+      snapshot = data;
+      if (structural || !layout) {
+        const firstBuild = !layout;
+        buildFloors(data);
+        if (!firstBuild && focusRoomId && !layout!.rooms.has(focusRoomId)) {
+          // the focused room was removed: fall back to the busiest one
+          focusRoomId = busiestRoom();
+          if (mode === "room" && focusRoomId) focusRoom(focusRoomId);
+        }
+        if (firstBuild) {
+          const counts = layout!.floors.map((_, level) =>
+            data.employees.filter((employee) => toLayout(data, layout!, employee.position?.x ?? 0, employee.position?.y ?? 0).floor === level).length,
+          );
+          activeFloor = counts[1] >= counts[0] ? 1 : 0;
+          if (mode === "room") {
+            focusRoomId = busiestRoom(activeFloor) ?? busiestRoom();
+            if (!focusRoomId) mode = "detail";
+          }
+          gap = desiredGap;
+          applyGap();
+          applyFloorVisibility();
+          fitView(true);
+          notify();
+          if (!frame) loop();
+        }
+      }
+      syncPeople(data);
+    },
+    setSelection(employeeId, roomId) {
+      selectedEmployee = employeeId;
+      selectedRoom = roomId;
+      updateRoomOutline();
+      if (!layout) return;
+      if (mode === "stack") return;
+      if (mode === "room" && roomId && roomId !== focusRoomId && layout.rooms.has(roomId)) {
+        focusRoom(roomId);
+        return;
+      }
+      const view = employeeId ? people.get(employeeId) : undefined;
+      if (view && view.floor !== activeFloor) setFloor(view.floor);
+      else if (!view && roomId) {
+        const placed = layout.rooms.get(roomId);
+        if (placed && placed.floor !== activeFloor) setFloor(placed.floor);
+      }
+    },
+    setFloor,
+    setMode(next) {
+      if (next !== mode) setMode(next);
+    },
+    stepRoom,
+    zoomBy,
+    reset() {
+      fitView(false);
+    },
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("keydown", onKey);
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("pointercancel", onPointerUp);
+      canvas.removeEventListener("wheel", onWheel);
+      for (const view of people.values()) {
+        view.card.remove();
+        view.badge.remove();
+      }
+      for (const label of roomLabels) label.el.remove();
+      for (const tag of floorTags) tag.el.remove();
+      shaftMaterial.dispose();
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        mesh.geometry?.dispose?.();
+      });
+      disposeMaterialCache();
+      renderer.dispose();
+      canvas.remove();
+    },
+  };
+}
+
+function structuralKey(snapshot: OfficeSnapshot) {
+  return [
+    snapshot.rooms.map((room) => `${room.id}:${room.x},${room.y},${room.width},${room.height}`).join("|"),
+    snapshot.objects.length,
+    snapshot.workstations.length,
+    snapshot.employees.map((employee) => employee.workstation_id).join("|"),
+  ].join("#");
+}
+
+export function Office3D({ snapshot, selectedEmployeeId, selectedRoomId, onSelectEmployee, onSelectRoom, onFloorClick, onUnsupported }: Props) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<Engine | null>(null);
+  const structureRef = useRef<string>("");
+  const callbacks = useRef<Callbacks>({ onSelectEmployee, onSelectRoom, onFloorClick });
+  const [floor, setFloor] = useState(1);
+  const [mode, setMode] = useState<ViewMode>(() => {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem(MODE_KEY) : null;
+    // first visit opens close on one room, like a life-sim
+    return saved === "stack" || saved === "detail" ? saved : "room";
+  });
+  const [room, setRoom] = useState<RoomFocus | null>(null);
+  const [floorNames, setFloorNames] = useState<{ name: string; count: number }[]>([]);
+
+  useEffect(() => {
+    callbacks.current = { onSelectEmployee, onSelectRoom, onFloorClick };
+  }, [onSelectEmployee, onSelectRoom, onFloorClick]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    const overlay = overlayRef.current;
+    if (!host || !overlay) return;
+    const onView = (nextFloor: number, nextMode: ViewMode, nextRoom: RoomFocus | null) => {
+      setFloor(nextFloor);
+      setMode(nextMode);
+      setRoom(nextRoom);
+      try {
+        window.localStorage.setItem(MODE_KEY, nextMode);
+      } catch {
+        // storage may be unavailable (private mode); the choice just isn't remembered
+      }
+    };
+    try {
+      engineRef.current = createEngine(host, overlay, callbacks, mode, onView);
+    } catch {
+      onUnsupported?.();
+      return;
+    }
+    return () => {
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      structureRef.current = "";
+    };
+    // The engine lives for the lifetime of the component; data flows in through the effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const key = structuralKey(snapshot);
+    const structural = key !== structureRef.current;
+    structureRef.current = key;
+    engine.setSnapshot(snapshot, structural);
+    if (structural) {
+      const layout = buildLayout(snapshot);
+      setFloorNames(
+        layout.floors.map((plan, level) => ({
+          name: plan.name,
+          count: snapshot.employees.filter((employee) => toLayout(snapshot, layout, employee.position?.x ?? 0, employee.position?.y ?? 0).floor === level).length,
+        })),
+      );
+    }
+  }, [snapshot]);
+
+  useEffect(() => {
+    engineRef.current?.setSelection(selectedEmployeeId, selectedRoomId);
+  }, [selectedEmployeeId, selectedRoomId]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[radial-gradient(ellipse_at_top,#f8fafc_0%,#e2e8f0_55%,#cbd5e1_100%)]">
+      <div ref={hostRef} className="absolute inset-0" />
+      <div ref={overlayRef} className="pointer-events-none absolute inset-0 z-0 overflow-hidden" />
+      {mode === "room" && room ? (
+        <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-black/5 bg-white/90 p-1 shadow-md backdrop-blur">
+          <button
+            type="button"
+            aria-label="Ruangan sebelumnya"
+            onClick={() => engineRef.current?.stepRoom(-1)}
+            className="flex size-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          <div className="min-w-[190px] px-2 text-center">
+            <div className="flex items-center justify-center gap-1.5 text-[13px] font-bold text-slate-800">
+              <span className="inline-block size-2.5 rounded-full" style={{ background: room.color }} />
+              {room.name}
+            </div>
+            <div className="text-[10px] text-slate-500">
+              {room.floorName} · {room.people} orang · {room.index + 1}/{room.total}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Ruangan berikutnya"
+            onClick={() => engineRef.current?.stepRoom(1)}
+            className="flex size-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100"
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </div>
+      ) : null}
+      <div className="absolute left-3 top-3 z-10 flex flex-col gap-1.5">
+        <div className="flex rounded-lg border border-black/5 bg-white/85 p-0.5 text-[11px] font-semibold shadow-sm backdrop-blur" role="group" aria-label="Mode tampilan">
+          {(
+            [
+              ["stack", "Gedung", Building2],
+              ["detail", "Lantai", LayoutGrid],
+              ["room", "Ruangan", DoorOpen],
+            ] as const
+          ).map(([value, label, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => engineRef.current?.setMode(value)}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                mode === value ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-white"
+              }`}
+            >
+              <Icon className="size-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+        {floorNames
+          .map((item, level) => ({ ...item, level }))
+          .reverse()
+          .map((item) => (
+            <button
+              key={item.level}
+              type="button"
+              onClick={() => engineRef.current?.setFloor(item.level)}
+              className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-1.5 text-left text-[11px] font-semibold shadow-sm backdrop-blur transition ${
+                mode !== "stack" && floor === item.level
+                  ? "border-teal-500/40 bg-teal-600 text-white"
+                  : "border-black/5 bg-white/85 text-slate-700 hover:bg-white"
+              }`}
+            >
+              <span>{item.name}</span>
+              <span className={mode !== "stack" && floor === item.level ? "text-teal-100" : "text-slate-400"}>{item.count} orang</span>
+            </button>
+          ))}
+      </div>
+      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex items-end justify-between gap-3 px-3">
+        <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-black/5 bg-white/85 p-1 shadow-sm backdrop-blur">
+          <button type="button" aria-label="Perkecil" onClick={() => engineRef.current?.zoomBy(1 / 1.18)} className="flex size-7 items-center justify-center rounded text-slate-600 transition hover:bg-slate-100">
+            <Minus className="size-3.5" />
+          </button>
+          <button type="button" aria-label="Tampilan awal" onClick={() => engineRef.current?.reset()} className="flex size-7 items-center justify-center rounded text-slate-600 transition hover:bg-slate-100">
+            <RotateCcw className="size-3.5" />
+          </button>
+          <button type="button" aria-label="Perbesar" onClick={() => engineRef.current?.zoomBy(1.18)} className="flex size-7 items-center justify-center rounded text-slate-600 transition hover:bg-slate-100">
+            <Plus className="size-3.5" />
+          </button>
+        </div>
+        <div className="pointer-events-none rounded-lg border border-black/5 bg-white/80 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-500 shadow-sm backdrop-blur">
+          {mode === "stack"
+            ? "Klik nama lantai untuk masuk · G ganti mode · Scroll untuk zoom · Esc menutup"
+            : mode === "room"
+              ? "← → pindah ruangan · Klik nama ruangan untuk menyorotnya · Scroll untuk zoom · G ganti mode"
+              : "Geser untuk memindah · Scroll untuk zoom · PageUp/PageDown ganti lantai · G ganti mode"}
+        </div>
+      </div>
+    </div>
+  );
+}
+

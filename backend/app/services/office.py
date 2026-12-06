@@ -1397,6 +1397,33 @@ def set_employee_status(
     return employee
 
 
+def set_employee_appearance(
+    db: Session,
+    *,
+    business_id: uuid.UUID,
+    employee_id: uuid.UUID,
+    sprite_key: str,
+) -> OfficeEmployee:
+    """Pick which library character an employee wears. Purely visual: the agent is untouched."""
+    employee = _employee_or_404(db, business_id, employee_id)
+    appearance = db.scalar(select(EmployeeAppearance).where(EmployeeAppearance.employee_id == employee.id))
+    if appearance is None:
+        agent = db.get(AIAgent, employee.agent_id)
+        appearance = EmployeeAppearance(employee_id=employee.id, **_appearance_for(agent.role_key if agent else ""))
+    appearance.sprite_key = "procedural-employee-v1" if sprite_key == "auto" else sprite_key
+    db.add(appearance)
+    db.commit()
+    db.refresh(employee)
+    record_office_event(
+        db,
+        business_id,
+        "employee.appearance.changed",
+        agent_id=employee.agent_id,
+        payload={"employee_id": str(employee.id), "sprite_key": appearance.sprite_key},
+    )
+    return employee
+
+
 def request_employee_move(
     db: Session,
     *,

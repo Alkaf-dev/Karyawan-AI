@@ -1,0 +1,614 @@
+{
+  "schemaVersion": "1.0.0",
+  "library": "AI Virtual Office Character Library",
+  "style": "isometric-chibi",
+  "imageFormat": "png",
+  "transparentBackground": true,
+  "gridSource": {
+    "file": "assets/source/character-sheet.png",
+    "columns": 8,
+    "rows": 5
+  },
+  "characters": [
+    {
+      "id": "m-01",
+      "gender": "male",
+      "role": "manager",
+      "variant": 1,
+      "pose": "presenting",
+      "asset": "assets/characters/male/m-01-manager.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 1
+      },
+      "alt": "Faceless isometric chibi male manager office agent"
+    },
+    {
+      "id": "f-01",
+      "gender": "female",
+      "role": "manager",
+      "variant": 1,
+      "pose": "presenting",
+      "asset": "assets/characters/female/f-01-manager.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 2
+      },
+      "alt": "Faceless isometric chibi female manager office agent"
+    },
+    {
+      "id": "m-02",
+      "gender": "male",
+      "role": "developer",
+      "variant": 2,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/male/m-02-developer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 3
+      },
+      "alt": "Faceless isometric chibi male developer office agent"
+    },
+    {
+      "id": "f-02",
+      "gender": "female",
+      "role": "developer",
+      "variant": 2,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/female/f-02-developer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 4
+      },
+      "alt": "Faceless isometric chibi female developer office agent"
+    },
+    {
+      "id": "m-03",
+      "gender": "male",
+      "role": "researcher",
+      "variant": 3,
+      "pose": "working-laptop",
+      "asset": "assets/characters/male/m-03-researcher.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 5
+      },
+      "alt": "Faceless isometric chibi male researcher office agent"
+    },
+    {
+      "id": "f-03",
+      "gender": "female",
+      "role": "researcher",
+      "variant": 3,
+      "pose": "working-laptop",
+      "asset": "assets/characters/female/f-03-researcher.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 6
+      },
+      "alt": "Faceless isometric chibi female researcher office agent"
+    },
+    {
+      "id": "m-04",
+      "gender": "male",
+      "role": "marketing",
+      "variant": 4,
+      "pose": "holding-notes",
+      "asset": "assets/characters/male/m-04-marketing.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 7
+      },
+      "alt": "Faceless isometric chibi male marketing office agent"
+    },
+    {
+      "id": "f-04",
+      "gender": "female",
+      "role": "marketing",
+      "variant": 4,
+      "pose": "holding-notes",
+      "asset": "assets/characters/female/f-04-marketing.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 1,
+        "column": 8
+      },
+      "alt": "Faceless isometric chibi female marketing office agent"
+    },
+    {
+      "id": "m-05",
+      "gender": "male",
+      "role": "finance",
+      "variant": 5,
+      "pose": "working-laptop",
+      "asset": "assets/characters/male/m-05-finance.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 1
+      },
+      "alt": "Faceless isometric chibi male finance office agent"
+    },
+    {
+      "id": "f-05",
+      "gender": "female",
+      "role": "finance",
+      "variant": 5,
+      "pose": "working-laptop",
+      "asset": "assets/characters/female/f-05-finance.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 2
+      },
+      "alt": "Faceless isometric chibi female finance office agent"
+    },
+    {
+      "id": "m-06",
+      "gender": "male",
+      "role": "assistant",
+      "variant": 6,
+      "pose": "holding-notes",
+      "asset": "assets/characters/male/m-06-assistant.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 3
+      },
+      "alt": "Faceless isometric chibi male assistant office agent"
+    },
+    {
+      "id": "f-06",
+      "gender": "female",
+      "role": "assistant",
+      "variant": 6,
+      "pose": "holding-notes",
+      "asset": "assets/characters/female/f-06-assistant.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 4
+      },
+      "alt": "Faceless isometric chibi female assistant office agent"
+    },
+    {
+      "id": "m-07",
+      "gender": "male",
+      "role": "hr",
+      "variant": 7,
+      "pose": "thinking",
+      "asset": "assets/characters/male/m-07-hr.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 5
+      },
+      "alt": "Faceless isometric chibi male hr office agent"
+    },
+    {
+      "id": "f-07",
+      "gender": "female",
+      "role": "hr",
+      "variant": 7,
+      "pose": "thinking",
+      "asset": "assets/characters/female/f-07-hr.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 6
+      },
+      "alt": "Faceless isometric chibi female hr office agent"
+    },
+    {
+      "id": "m-08",
+      "gender": "male",
+      "role": "operations",
+      "variant": 8,
+      "pose": "using-phone",
+      "asset": "assets/characters/male/m-08-operations.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 7
+      },
+      "alt": "Faceless isometric chibi male operations office agent"
+    },
+    {
+      "id": "f-08",
+      "gender": "female",
+      "role": "operations",
+      "variant": 8,
+      "pose": "using-phone",
+      "asset": "assets/characters/female/f-08-operations.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 2,
+        "column": 8
+      },
+      "alt": "Faceless isometric chibi female operations office agent"
+    },
+    {
+      "id": "m-09",
+      "gender": "male",
+      "role": "designer",
+      "variant": 9,
+      "pose": "thinking",
+      "asset": "assets/characters/male/m-09-designer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 1
+      },
+      "alt": "Faceless isometric chibi male designer office agent"
+    },
+    {
+      "id": "f-09",
+      "gender": "female",
+      "role": "designer",
+      "variant": 9,
+      "pose": "thinking",
+      "asset": "assets/characters/female/f-09-designer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 2
+      },
+      "alt": "Faceless isometric chibi female designer office agent"
+    },
+    {
+      "id": "m-10",
+      "gender": "male",
+      "role": "analyst",
+      "variant": 10,
+      "pose": "using-phone",
+      "asset": "assets/characters/male/m-10-analyst.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 3
+      },
+      "alt": "Faceless isometric chibi male analyst office agent"
+    },
+    {
+      "id": "f-10",
+      "gender": "female",
+      "role": "analyst",
+      "variant": 10,
+      "pose": "using-phone",
+      "asset": "assets/characters/female/f-10-analyst.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 4
+      },
+      "alt": "Faceless isometric chibi female analyst office agent"
+    },
+    {
+      "id": "m-11",
+      "gender": "male",
+      "role": "manager",
+      "variant": 11,
+      "pose": "drinking-coffee",
+      "asset": "assets/characters/male/m-11-manager.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 5
+      },
+      "alt": "Faceless isometric chibi male manager office agent"
+    },
+    {
+      "id": "f-11",
+      "gender": "female",
+      "role": "manager",
+      "variant": 11,
+      "pose": "drinking-coffee",
+      "asset": "assets/characters/female/f-11-manager.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 6
+      },
+      "alt": "Faceless isometric chibi female manager office agent"
+    },
+    {
+      "id": "m-12",
+      "gender": "male",
+      "role": "developer",
+      "variant": 12,
+      "pose": "focused-work",
+      "asset": "assets/characters/male/m-12-developer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 7
+      },
+      "alt": "Faceless isometric chibi male developer office agent"
+    },
+    {
+      "id": "f-12",
+      "gender": "female",
+      "role": "developer",
+      "variant": 12,
+      "pose": "focused-work",
+      "asset": "assets/characters/female/f-12-developer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 3,
+        "column": 8
+      },
+      "alt": "Faceless isometric chibi female developer office agent"
+    },
+    {
+      "id": "m-13",
+      "gender": "male",
+      "role": "researcher",
+      "variant": 13,
+      "pose": "drinking-coffee",
+      "asset": "assets/characters/male/m-13-researcher.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 1
+      },
+      "alt": "Faceless isometric chibi male researcher office agent"
+    },
+    {
+      "id": "f-13",
+      "gender": "female",
+      "role": "researcher",
+      "variant": 13,
+      "pose": "drinking-coffee",
+      "asset": "assets/characters/female/f-13-researcher.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 2
+      },
+      "alt": "Faceless isometric chibi female researcher office agent"
+    },
+    {
+      "id": "m-14",
+      "gender": "male",
+      "role": "marketing",
+      "variant": 14,
+      "pose": "focused-work",
+      "asset": "assets/characters/male/m-14-marketing.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 3
+      },
+      "alt": "Faceless isometric chibi male marketing office agent"
+    },
+    {
+      "id": "f-14",
+      "gender": "female",
+      "role": "marketing",
+      "variant": 14,
+      "pose": "focused-work",
+      "asset": "assets/characters/female/f-14-marketing.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 4
+      },
+      "alt": "Faceless isometric chibi female marketing office agent"
+    },
+    {
+      "id": "m-15",
+      "gender": "male",
+      "role": "finance",
+      "variant": 15,
+      "pose": "presenting",
+      "asset": "assets/characters/male/m-15-finance.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 5
+      },
+      "alt": "Faceless isometric chibi male finance office agent"
+    },
+    {
+      "id": "f-15",
+      "gender": "female",
+      "role": "finance",
+      "variant": 15,
+      "pose": "presenting",
+      "asset": "assets/characters/female/f-15-finance.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 6
+      },
+      "alt": "Faceless isometric chibi female finance office agent"
+    },
+    {
+      "id": "m-16",
+      "gender": "male",
+      "role": "assistant",
+      "variant": 16,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/male/m-16-assistant.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 7
+      },
+      "alt": "Faceless isometric chibi male assistant office agent"
+    },
+    {
+      "id": "f-16",
+      "gender": "female",
+      "role": "assistant",
+      "variant": 16,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/female/f-16-assistant.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 4,
+        "column": 8
+      },
+      "alt": "Faceless isometric chibi female assistant office agent"
+    },
+    {
+      "id": "m-17",
+      "gender": "male",
+      "role": "hr",
+      "variant": 17,
+      "pose": "presenting",
+      "asset": "assets/characters/male/m-17-hr.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 1
+      },
+      "alt": "Faceless isometric chibi male hr office agent"
+    },
+    {
+      "id": "f-17",
+      "gender": "female",
+      "role": "hr",
+      "variant": 17,
+      "pose": "presenting",
+      "asset": "assets/characters/female/f-17-hr.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 2
+      },
+      "alt": "Faceless isometric chibi female hr office agent"
+    },
+    {
+      "id": "m-18",
+      "gender": "male",
+      "role": "operations",
+      "variant": 18,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/male/m-18-operations.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 3
+      },
+      "alt": "Faceless isometric chibi male operations office agent"
+    },
+    {
+      "id": "f-18",
+      "gender": "female",
+      "role": "operations",
+      "variant": 18,
+      "pose": "carrying-tablet",
+      "asset": "assets/characters/female/f-18-operations.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 4
+      },
+      "alt": "Faceless isometric chibi female operations office agent"
+    },
+    {
+      "id": "m-19",
+      "gender": "male",
+      "role": "designer",
+      "variant": 19,
+      "pose": "working-laptop",
+      "asset": "assets/characters/male/m-19-designer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 5
+      },
+      "alt": "Faceless isometric chibi male designer office agent"
+    },
+    {
+      "id": "f-19",
+      "gender": "female",
+      "role": "designer",
+      "variant": 19,
+      "pose": "working-laptop",
+      "asset": "assets/characters/female/f-19-designer.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 6
+      },
+      "alt": "Faceless isometric chibi female designer office agent"
+    },
+    {
+      "id": "m-20",
+      "gender": "male",
+      "role": "analyst",
+      "variant": 20,
+      "pose": "holding-notes",
+      "asset": "assets/characters/male/m-20-analyst.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 7
+      },
+      "alt": "Faceless isometric chibi male analyst office agent"
+    },
+    {
+      "id": "f-20",
+      "gender": "female",
+      "role": "analyst",
+      "variant": 20,
+      "pose": "holding-notes",
+      "asset": "assets/characters/female/f-20-analyst.png",
+      "format": "png",
+      "transparent": true,
+      "sourceCell": {
+        "row": 5,
+        "column": 8
+      },
+      "alt": "Faceless isometric chibi female analyst office agent"
+    }
+  ]
+}

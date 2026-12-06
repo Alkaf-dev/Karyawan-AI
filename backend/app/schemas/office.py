@@ -230,6 +230,12 @@ class OfficeEmployeeStatusIn(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class OfficeAppearanceIn(BaseModel):
+    """Character Asset Library id (e.g. "f-02", "m-17"), or "auto" to follow the employee's role."""
+
+    sprite_key: str = Field(pattern=r"^([mf]-\d{2}|auto)$")
+
+
 class OfficeMeetingCreate(BaseModel):
     title: str = Field(min_length=2, max_length=300)
     agenda: str = Field(default="", max_length=8000)

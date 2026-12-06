@@ -19,6 +19,7 @@ from app.models.office import OfficeEmployee
 from app.models.user import User
 from app.schemas.common import MessageResponse
 from app.schemas.office import (
+    OfficeAppearanceIn,
     OfficeCommandIn,
     OfficeCommandOut,
     OfficeEmployeeStatusIn,
@@ -40,6 +41,7 @@ from app.services.office import (
     expand_office,
     request_employee_move,
     serialize_meeting,
+    set_employee_appearance,
     set_employee_status,
 )
 from app.services.office_events import (
@@ -125,6 +127,27 @@ def update_employee_status(
         reason=payload.reason,
     )
     return MessageResponse(message=f"{employee.display_name} is now {payload.status}")
+
+
+@router.patch(
+    "/businesses/{business_id}/office/employees/{employee_id}/appearance",
+    response_model=MessageResponse,
+)
+def update_employee_appearance(
+    business_id: uuid.UUID,
+    employee_id: uuid.UUID,
+    payload: OfficeAppearanceIn,
+    db: DB,
+    user: CurrentUser,
+):
+    require_business_access(db, user, business_id, minimum_role="manager")
+    employee = set_employee_appearance(
+        db,
+        business_id=business_id,
+        employee_id=employee_id,
+        sprite_key=payload.sprite_key,
+    )
+    return MessageResponse(message=f"{employee.display_name} now wears {payload.sprite_key}")
 
 
 @router.post("/businesses/{business_id}/office/employees/{employee_id}/move")

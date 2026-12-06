@@ -17,15 +17,18 @@ import {
   RefreshCw,
   Search,
   Send,
+  Shirt,
   Sparkles,
   Users,
   Wifi,
   WifiOff,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { OfficeCanvas } from "@/components/office/office-canvas";
+import { CharacterPicker, OfficeCharacter } from "@/components/office/office-character";
 import { useBusiness, useToast } from "@/components/providers";
 import {
   Badge,
@@ -41,7 +44,8 @@ import {
   Select,
   Textarea,
 } from "@/components/ui";
-import { get, post } from "@/lib/api";
+import { get, patch, post } from "@/lib/api";
+import { autoCharacterFor, characterFor, hasChosenCharacter } from "@/lib/office-characters";
 import type {
   OfficeCommandInput,
   OfficeEmployee,
@@ -50,7 +54,7 @@ import type {
   OfficeRoom,
   OfficeSnapshot,
 } from "@/lib/office-types";
-import { cn, formatCurrency, initials, timeAgo, titleCase } from "@/lib/utils";
+import { cn, formatCurrency, timeAgo, titleCase } from "@/lib/utils";
 import { useOfficeSocket } from "@/hooks/use-office-socket";
 import { useOfficeStore } from "@/stores/office-store";
 
@@ -126,11 +130,8 @@ function EmployeeRow({
           : "border-transparent hover:border-white/8 hover:bg-white/[0.04]",
       )}
     >
-      <span
-        className="flex size-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-slate-950"
-        style={{ backgroundColor: employee.appearance?.shirt_color || "#5eead4" }}
-      >
-        {initials(employee.name)}
+      <span className="size-8 shrink-0 overflow-hidden rounded-full bg-white/[0.06]">
+        <OfficeCharacter character={characterFor(employee)} className="origin-top scale-[1.9]" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
@@ -150,7 +151,26 @@ function EmployeeRow({
   );
 }
 
+// The 3D office pulls in three.js, so it is only loaded on this page and only in the browser.
+const Office3D = dynamic(() => import("@/components/office/office-3d").then((module) => module.Office3D), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center text-xs text-slate-500">Memuat kantor 3D…</div>
+  ),
+});
+
+const VIEW_KEY = "karyawan-office-view";
+
 export default function OfficePage() {
+  // The office canvas only renders after the snapshot loads in the browser, so reading
+  // localStorage here cannot cause a hydration mismatch.
+  const [view, setView] = useState<"3d" | "2d">(() =>
+    typeof window !== "undefined" && window.localStorage.getItem(VIEW_KEY) === "2d" ? "2d" : "3d",
+  );
+  const chooseView = (next: "3d" | "2d") => {
+    setView(next);
+    window.localStorage.setItem(VIEW_KEY, next);
+  };
   const { businessId, business } = useBusiness();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -204,6 +224,7 @@ export default function OfficePage() {
     execute: false,
   });
   const [completeSummary, setCompleteSummary] = useState("");
+  const [characterOpen, setCharacterOpen] = useState(false);
 
   const snapshotEmployees = snapshot?.employees;
   const snapshotRooms = snapshot?.rooms;
@@ -303,6 +324,22 @@ export default function OfficePage() {
     },
     onError: (error) => {
       toast({ title: "Could not change status", description: error.message, tone: "error" });
+    },
+  });
+
+  // Visual only: swaps which library character the employee wears; the AI agent is untouched.
+  const appearanceMutation = useMutation({
+    mutationFn: ({ employeeId, spriteKey }: { employeeId: string; spriteKey: string }) =>
+      patch<{ message: string }>(`/businesses/${businessId}/office/employees/${employeeId}/appearance`, {
+        sprite_key: spriteKey,
+      }),
+    onSuccess: () => {
+      toast({ title: "Karakter diperbarui", tone: "success" });
+      setCharacterOpen(false);
+      refresh();
+    },
+    onError: (error) => {
+      toast({ title: "Gagal mengganti karakter", description: error.message, tone: "error" });
     },
   });
 
@@ -497,21 +534,49 @@ export default function OfficePage() {
               ) : null}
               {counts.errors > 0 ? <Badge tone="danger">{counts.errors} errors</Badge> : null}
             </div>
-            <span className="ml-auto hidden items-center gap-1.5 text-[10px] text-slate-500 sm:flex">
-              <Radio className="size-3 text-teal-300" />
-              sequence {lastSequence}
-            </span>
+            <div className="ml-auto flex items-center gap-3">
+              <div className="flex rounded-lg border border-white/10 bg-white/5 p-0.5 text-[10px] font-semibold">
+                {(["3d", "2d"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => chooseView(option)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      view === option ? "bg-teal-400/20 text-teal-200" : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {option === "3d" ? "3D" : "2D (ringan)"}
+                  </button>
+                ))}
+              </div>
+              <span className="hidden items-center gap-1.5 text-[10px] text-slate-500 sm:flex">
+                <Radio className="size-3 text-teal-300" />
+                sequence {lastSequence}
+              </span>
+            </div>
           </div>
 
-          <div className="h-[min(66vh,720px)] min-h-[480px] w-full bg-[radial-gradient(circle_at_50%_0%,#102a31_0%,#070c0f_62%)]">
-            <OfficeCanvas
-              snapshot={snapshot}
-              selectedEmployeeId={selectedEmployeeId}
-              selectedRoomId={selectedRoomId}
-              onSelectEmployee={setSelectedEmployee}
-              onSelectRoom={setSelectedRoom}
-              onFloorClick={handleFloorClick}
-            />
+          <div className="h-[min(72vh,780px)] min-h-[480px] w-full bg-[radial-gradient(circle_at_50%_0%,#102a31_0%,#070c0f_62%)]">
+            {view === "3d" ? (
+              <Office3D
+                snapshot={snapshot}
+                selectedEmployeeId={selectedEmployeeId}
+                selectedRoomId={selectedRoomId}
+                onSelectEmployee={setSelectedEmployee}
+                onSelectRoom={setSelectedRoom}
+                onFloorClick={handleFloorClick}
+                onUnsupported={() => chooseView("2d")}
+              />
+            ) : (
+              <OfficeCanvas
+                snapshot={snapshot}
+                selectedEmployeeId={selectedEmployeeId}
+                selectedRoomId={selectedRoomId}
+                onSelectEmployee={setSelectedEmployee}
+                onSelectRoom={setSelectedRoom}
+                onFloorClick={handleFloorClick}
+              />
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 border-t border-white/8 px-4 py-2.5 text-[10px] text-slate-500">
@@ -524,7 +589,7 @@ export default function OfficePage() {
               Select an employee, then click a floor tile to dispatch them
             </span>
             <span className="ml-auto hidden sm:inline">
-              Placeholder procedural art · final sprite assets not installed
+              {view === "3d" ? "Lantai 1: ruang umum · Lantai 2: departemen" : "Tampilan 2D ringan"}
             </span>
           </div>
         </Card>
@@ -571,12 +636,15 @@ export default function OfficePage() {
             {selectedEmployee ? (
               <div className="space-y-4">
                 <div className="flex items-start gap-3">
-                  <span
-                    className="flex size-11 shrink-0 items-center justify-center rounded-xl text-xs font-black text-slate-950"
-                    style={{ backgroundColor: selectedEmployee.appearance?.shirt_color || "#5eead4" }}
+                  <button
+                    type="button"
+                    onClick={() => setCharacterOpen(true)}
+                    title="Ganti karakter"
+                    className="group relative h-16 w-12 shrink-0 rounded-xl border border-white/10 bg-white/[0.04] p-0.5 transition hover:border-teal-300/40"
                   >
-                    {initials(selectedEmployee.name)}
-                  </span>
+                    <OfficeCharacter character={characterFor(selectedEmployee)} priority />
+                    <Shirt className="absolute -bottom-1 -right-1 size-4 rounded-full bg-slate-900 p-0.5 text-teal-300 opacity-0 transition group-hover:opacity-100" />
+                  </button>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-white">
                       {selectedEmployee.name}
@@ -1112,6 +1180,26 @@ export default function OfficePage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={characterOpen && Boolean(selectedEmployee)}
+        onClose={() => setCharacterOpen(false)}
+        title={selectedEmployee ? `Karakter ${selectedEmployee.name}` : "Karakter"}
+        description="Pilih dari 40 karakter di Character Asset Library. Hanya tampilan: tugas dan kemampuan agen tidak berubah."
+        wide
+      >
+        {selectedEmployee ? (
+          <CharacterPicker
+            value={characterFor(selectedEmployee)}
+            automatic={autoCharacterFor(selectedEmployee)}
+            chosen={hasChosenCharacter(selectedEmployee)}
+            busy={appearanceMutation.isPending}
+            onPick={(character) =>
+              appearanceMutation.mutate({ employeeId: selectedEmployee.id, spriteKey: character?.id ?? "auto" })
+            }
+          />
+        ) : null}
       </Modal>
 
       <Modal
