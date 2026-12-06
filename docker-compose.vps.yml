@@ -76,6 +76,8 @@ services:
     pull_policy: never  # built by the api service (deploy.sh builds before starting)
     env_file: .env
     environment: *backend-env
+    healthcheck:
+      disable: true  # image HEALTHCHECK probes the API port, which worker does not serve
     command: celery -A app.workers.celery_app.celery_app worker --loglevel=info --concurrency=2
     volumes:
       - media_data:/app/data/media
@@ -89,6 +91,8 @@ services:
     pull_policy: never
     env_file: .env
     environment: *backend-env
+    healthcheck:
+      disable: true  # image HEALTHCHECK probes the API port, which beat does not serve
     command: celery -A app.workers.celery_app.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
     depends_on:
       api:
