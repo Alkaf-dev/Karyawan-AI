@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import NotFoundError, ProviderNotConfiguredError, ValidationError
+from app.core.errors import AppError, NotFoundError, ProviderNotConfiguredError, ValidationError
 from app.models.agent import AgentExecutionLog, AIAgent
 from app.models.business import Business, BusinessBrand
 from app.models.content import (
@@ -66,6 +66,71 @@ def narration_text(hook: str, body: str, cta: str) -> str:
         kept.append(line)
     text = "\n".join(kept)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+_HEADING_LINE = re.compile(r"^\s*#{1,6}\s+(.*)$")
+_VISUAL_LINE = re.compile(r"^\s*\[(?:VISUAL|B-?ROLL|SCENE|ADEGAN)[^\]]*\]\s*(.*)$", re.IGNORECASE)
+
+IMAGE_SAFETY_SUFFIX = "No text, no letters, no captions, no watermark, no logos."
+
+
+def script_sections(hook: str, body: str, cta: str) -> list[dict[str, str]]:
+    """Split a script into narrated sections, keeping each section's visual direction.
+
+    The hook joins the first section and the call to action joins the last, so the
+    sections' narration together is exactly what the voice-over reads.
+    """
+    raw: list[dict[str, Any]] = [{"title": "", "lines": [], "visual": []}]
+    for line in body.splitlines():
+        heading = _HEADING_LINE.match(line)
+        if heading:
+            raw.append({"title": re.sub(r"[*_`#]+", "", heading.group(1)).strip(), "lines": [], "visual": []})
+            continue
+        visual = _VISUAL_LINE.match(line)
+        if visual:
+            raw[-1]["visual"].append(visual.group(1).strip())
+            continue
+        raw[-1]["lines"].append(line)
+    sections: list[dict[str, str]] = []
+    pending_visual: list[str] = []
+    for item in raw:
+        text = narration_text("", "\n".join(item["lines"]), "")
+        visual = pending_visual + item["visual"]
+        if not text:  # a heading without narration lends its visual note to the next section
+            pending_visual = visual
+            continue
+        pending_visual = []
+        sections.append({"title": item["title"], "visual": " ".join(visual), "narration": text})
+    hook_text = narration_text(hook, "", "")
+    cta_text = narration_text("", "", cta)
+    if not sections:
+        sections = [{"title": "", "visual": " ".join(pending_visual), "narration": ""}]
+    elif pending_visual:
+        sections[-1]["visual"] = f"{sections[-1]['visual']} {' '.join(pending_visual)}".strip()
+    if hook_text:
+        if sections[0]["title"]:  # the hook plays over its own opening scene
+            sections.insert(0, {"title": "Pembuka", "visual": "", "narration": hook_text})
+        else:
+            sections[0]["narration"] = f"{hook_text}\n\n{sections[0]['narration']}".strip()
+    if cta_text:
+        sections[-1]["narration"] = f"{sections[-1]['narration']}\n\n{cta_text}".strip()
+    return [s for s in sections if s["narration"]]
+
+
+def allocate_scene_seconds(sections: list[dict[str, str]], total_seconds: float, counts: list[int]) -> list[list[float]]:
+    """Give each section screen time proportional to its narration length, split evenly over its images."""
+    total_chars = sum(len(s["narration"]) for s in sections) or 1
+    timings: list[list[float]] = []
+    for section, count in zip(sections, counts):
+        section_seconds = total_seconds * len(section["narration"]) / total_chars
+        timings.append([section_seconds / count] * count)
+    if timings:
+        timings[-1][-1] += 1.0  # cover rounding so the picture never ends before the narration
+    return timings
+
+
+def images_for_seconds(seconds: float, seconds_per_image: float, max_images: int = 3) -> int:
+    return max(1, min(max_images, round(seconds / seconds_per_image)))
 
 
 class ContentFactory:
@@ -552,16 +617,32 @@ class ContentFactory:
             )
 
     # ----------------------------------------------------------- media helpers
-    def generate_thumbnail(self, business: Business, project: ContentProject, prompt: str | None = None) -> ContentAsset:
+    def generate_thumbnail(
+        self,
+        business: Business,
+        project: ContentProject,
+        prompt: str | None = None,
+        title_text: str | None = None,
+    ) -> ContentAsset:
         media = MediaService(self.db)
         used_prompt = prompt or (
-            f"High-clarity YouTube thumbnail base image for '{project.title}'. "
-            "Truthful, no misleading clickbait, bold focal subject, space for short title text, "
-            f"brand-aligned colors. Audience: {project.target_audience or 'general'}."
+            f"Dramatic, high-clarity YouTube thumbnail illustration for a video titled '{project.title}'. "
+            "One bold focal subject in the upper half, strong contrast and rim lighting, cinematic colors, "
+            "the lower third kept simple and darker. Truthful, no misleading clickbait. "
+            f"Audience: {project.target_audience or 'general'}."
         )
         url, path = media.generate_image(
-            used_prompt, business_id=business.id, aspect_ratio="16:9", filename_prefix="thumbnail"
+            f"{used_prompt} {IMAGE_SAFETY_SUFFIX}",
+            business_id=business.id,
+            aspect_ratio="16:9",
+            filename_prefix="thumbnail-base",
         )
+        base_url = url
+        overlay = (title_text if title_text is not None else project.title.split(":")[0]).strip()
+        if overlay:
+            composed = media.compose_thumbnail(path, overlay)
+            if composed != path:
+                url, path = self.storage_save(composed, "thumbnail.png")
         asset = ContentAsset(
             project_id=project.id,
             business_id=business.id,
@@ -569,7 +650,15 @@ class ContentFactory:
             name=f"Thumbnail for {project.title}"[:300],
             storage_url=url,
             mime_type="image/png",
-            meta={"prompt": used_prompt, "provider": "openai", "model": "image", "license": "generated"},
+            meta={
+                "prompt": used_prompt,
+                "provider": "openai",
+                "model": "image",
+                "license": "generated",
+                "base_image": base_url,
+                "title_text": overlay,
+                "ai_generated": True,
+            },
         )
         self.db.add(asset)
         self.db.add(
@@ -633,7 +722,239 @@ class ContentFactory:
         self.db.refresh(asset)
         return asset
 
+    def storage_save(self, source, filename: str, subdir: str = "images"):
+        """Move a temporary file into media storage and return (url, path)."""
+        data = source.read_bytes()
+        try:
+            source.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return get_storage().save_bytes(data, filename, subdir=subdir)
+
     def render_video(self, business: Business, project: ContentProject, aspect_ratio: str = "16:9") -> ContentAsset:
+        """Render the narrated video: one AI illustration per scene when a script exists, else a single still."""
+        has_script = self.db.scalar(select(ContentScript.id).where(ContentScript.project_id == project.id).limit(1))
+        if has_script:
+            return self.render_story_video(business, project, aspect_ratio=aspect_ratio)
+        return self.render_still_video(business, project, aspect_ratio)
+
+    def plan_scene_prompts(
+        self, business: Business, project: ContentProject, sections: list[dict[str, str]], counts: list[int]
+    ) -> dict[str, Any]:
+        """Ask the graphic designer for one concrete English image prompt per scene (cheap model, one call)."""
+        listing = "\n\n".join(
+            f"SECTION {index} — {section['title'] or 'Intro'} — needs {count} image(s)\n"
+            f"Editor's visual note: {section['visual'] or '(none)'}\n"
+            f"Narration excerpt: {section['narration'][:600]}"
+            for index, (section, count) in enumerate(zip(sections, counts))
+        )
+        prompt = (
+            f"Video title: {project.title}\nChannel niche: {business.niche or 'general'}\n"
+            f"Audience: {project.target_audience or 'general'}\n\n{listing}\n\n"
+            "Write image-generation prompts in English for these scenes. Rules: each prompt shows ONE concrete "
+            "moment that matches what the narrator says at that point (not a sequence); historically plausible "
+            "setting, clothing, architecture and landscape for the place and era; people are anonymous "
+            "illustrative figures, never photo-real portraits of real people; no gore; maps must be stylized "
+            "and have no labels; never ask for text, letters, captions or logos. Keep one consistent art style "
+            "for the whole video. Also write a thumbnail prompt: one dramatic focal subject, upper half, simple "
+            "darker lower third.\n"
+            'Return JSON: {"style": "...", "thumbnail": "...", '
+            '"sections": [{"section": 0, "prompts": ["...", "..."]}]} with exactly the requested number of '
+            "prompts per section."
+        )
+        fallback_style = "detailed painterly digital illustration, cinematic lighting, muted earthy palette"
+        plan: dict[str, Any] = {"style": fallback_style, "thumbnail": None, "prompts": []}
+        parsed: dict | None = None
+        try:
+            result, _ = self._run_llm(
+                business=business,
+                role_key="graphic_designer",
+                system="You are the art director of a faceless documentary YouTube channel. Reply with JSON only.",
+                prompt=prompt,
+                task_type="visual_planning",
+                max_tokens=3000,
+            )
+            data = result.try_json()
+            parsed = data if isinstance(data, dict) else None
+        except (ProviderNotConfiguredError, AppError):
+            parsed = None
+        by_section: dict[int, list[str]] = {}
+        if parsed:
+            plan["style"] = str(parsed.get("style") or fallback_style)[:400]
+            plan["thumbnail"] = str(parsed["thumbnail"])[:1500] if parsed.get("thumbnail") else None
+            for entry in parsed.get("sections") or []:
+                if isinstance(entry, dict) and isinstance(entry.get("prompts"), list):
+                    try:
+                        by_section[int(entry.get("section"))] = [str(p)[:1200] for p in entry["prompts"] if p]
+                    except (TypeError, ValueError):
+                        continue
+        for index, (section, count) in enumerate(zip(sections, counts)):
+            prompts = by_section.get(index, [])[:count]
+            while len(prompts) < count:  # fall back to the editor's own note for missing prompts
+                base = section["visual"] or section["title"] or project.title
+                prompts.append(f"Scene for a documentary about {project.title}: {base} (part {len(prompts) + 1})")
+            plan["prompts"].append(prompts)
+        return plan
+
+    def render_story_video(
+        self,
+        business: Business,
+        project: ContentProject,
+        aspect_ratio: str = "16:9",
+        seconds_per_image: float = 35.0,
+        with_thumbnail: bool = True,
+    ) -> ContentAsset:
+        """Illustrate every script section with AI images and assemble them over the narration."""
+        script = self.db.scalar(
+            select(ContentScript).where(ContentScript.project_id == project.id).order_by(ContentScript.version.desc())
+        )
+        audio_asset = self.db.scalar(
+            select(ContentAsset)
+            .where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "audio")
+            .order_by(ContentAsset.created_at.desc())
+        )
+        if not script or not audio_asset:
+            raise ValidationError("A story video needs a script and a narration (voice-over) for this project.")
+        if not ffmpeg_available():
+            from app.core.errors import MediaToolNotConfiguredError
+
+            raise MediaToolNotConfiguredError(
+                "FFmpeg is not installed. Video assembly is unavailable on this host.",
+                details={"status": "media_tool_missing"},
+            )
+        storage = get_storage()
+        audio_path = _local_path_from_url(storage, audio_asset.storage_url)
+        if not audio_path.exists():
+            raise ValidationError("The narration file is missing from local storage.")
+        duration = probe_duration_seconds(audio_path) or float(audio_asset.meta.get("duration_seconds") or 0)
+        if not duration:
+            raise ValidationError("Could not read the narration length; FFprobe is required.")
+
+        sections = script_sections(script.hook, script.body, script.cta)
+        total_chars = sum(len(s["narration"]) for s in sections) or 1
+        counts = [
+            images_for_seconds(duration * len(s["narration"]) / total_chars, seconds_per_image) for s in sections
+        ]
+        # Re-use scene images already paid for (e.g. after a failed render) instead of generating them again.
+        existing: dict[str, ContentAsset] = {}
+        for asset in self.db.scalars(
+            select(ContentAsset).where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "image")
+        ):
+            key = (asset.meta or {}).get("scene_key")
+            if key and _local_path_from_url(storage, asset.storage_url).exists():
+                existing[key] = asset
+        keys = [[f"{script.id}:{i}:{j}" for j in range(count)] for i, count in enumerate(counts)]
+        missing = sum(1 for row in keys for key in row if key not in existing)
+        needs_thumbnail = with_thumbnail and not self.db.scalar(
+            select(ContentAsset.id).where(
+                ContentAsset.project_id == project.id, ContentAsset.asset_type == "thumbnail"
+            ).limit(1)
+        )
+        from app.core.config import settings
+        from app.services.media import image_cost
+
+        per_image = image_cost(settings.image_model, settings.image_quality)
+        estimate = per_image * (missing + (1 if needs_thumbnail else 0)) + Decimal("0.01")
+        budget = BudgetService(self.db)
+        budget.check_can_spend(business.id, estimate)  # fail before any spend if the whole video is unaffordable
+        before = budget.get_budget(business.id)
+        spent_before = before.ai_spent if before else Decimal("0")
+
+        plan = (
+            self.plan_scene_prompts(business, project, sections, counts)
+            if missing or needs_thumbnail
+            else {"style": "", "thumbnail": None, "prompts": [[""] * c for c in counts]}
+        )
+        media = MediaService(self.db)
+        size = {"9:16": "9:16", "1:1": "1:1"}.get(aspect_ratio, "16:9")
+        scene_paths: list[list] = []
+        for i, row in enumerate(keys):
+            paths = []
+            for j, key in enumerate(row):
+                if key in existing:
+                    paths.append(_local_path_from_url(storage, existing[key].storage_url))
+                    continue
+                scene_prompt = f"{plan['prompts'][i][j]} Style: {plan['style']}. {IMAGE_SAFETY_SUFFIX}"
+                url, path = media.generate_image(
+                    scene_prompt, business_id=business.id, aspect_ratio=size, filename_prefix=f"scene-{i:02d}-{j}"
+                )
+                self.db.add(
+                    ContentAsset(
+                        project_id=project.id,
+                        business_id=business.id,
+                        asset_type="image",
+                        name=f"Scene {i + 1}.{j + 1}: {sections[i]['title'] or 'Intro'}"[:300],
+                        storage_url=url,
+                        mime_type="image/png",
+                        meta={"scene_key": key, "prompt": scene_prompt, "license": "generated", "ai_generated": True},
+                    )
+                )
+                self.db.add(
+                    MediaFile(
+                        business_id=business.id,
+                        project_id=project.id,
+                        filename=path.name,
+                        path=str(path),
+                        mime_type="image/png",
+                        size_bytes=path.stat().st_size,
+                        source="generated",
+                        license_note="Generated by configured provider; commercial use subject to provider terms.",
+                    )
+                )
+                self.db.commit()  # keep each paid image even if a later step fails
+                paths.append(path)
+            scene_paths.append(paths)
+
+        if needs_thumbnail:
+            self.generate_thumbnail(
+                business,
+                project,
+                f"{plan['thumbnail']} Style: {plan['style']}." if plan.get("thumbnail") else None,
+            )
+
+        timings = allocate_scene_seconds(sections, duration, counts)
+        scenes = [(path, seconds) for paths, row in zip(scene_paths, timings) for path, seconds in zip(paths, row)]
+        render_path = media.render_slideshow(scenes, audio_path, aspect_ratio=aspect_ratio)
+        url, path = media.persist_render(render_path)
+        current = budget.get_budget(business.id)
+        asset = ContentAsset(
+            project_id=project.id,
+            business_id=business.id,
+            asset_type="video",
+            name=f"Video: {project.title}"[:300],
+            storage_url=url,
+            mime_type="video/mp4",
+            meta={
+                "aspect_ratio": aspect_ratio,
+                "duration_seconds": duration,
+                "duration_source": "ffprobe",
+                "scenes": len(scenes),
+                "new_images": missing,
+                "style": plan.get("style"),
+                "ai_spend_usd": str((current.ai_spent if current else Decimal("0")) - spent_before),
+                "ai_generated_visuals": True,
+            },
+        )
+        self.db.add(asset)
+        self.db.add(
+            MediaFile(
+                business_id=business.id,
+                project_id=project.id,
+                filename=path.name,
+                path=str(path),
+                mime_type="video/mp4",
+                size_bytes=path.stat().st_size,
+                source="generated",
+                license_note="AI-generated illustrations and narration assembled with FFmpeg.",
+            )
+        )
+        project.status = "media_ready"
+        self.db.add(project)
+        self.db.commit()
+        self.db.refresh(asset)
+        return asset
+
+    def render_still_video(self, business: Business, project: ContentProject, aspect_ratio: str = "16:9") -> ContentAsset:
         image_asset = self.db.scalar(
             select(ContentAsset)
             .where(

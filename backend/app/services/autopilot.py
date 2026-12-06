@@ -304,7 +304,7 @@ class AutopilotService:
         video = None
         if payload.render_video:
             self._step(run, "render", "Video render", "running")
-            if thumbnail and voiceover:
+            if voiceover:
                 try:
                     video = factory.render_video(business, project, payload.aspect_ratio)
                     self._step(run, "render", "Video render", "completed", video.name)
@@ -312,7 +312,7 @@ class AutopilotService:
                     self._warn(run, f"Video render skipped: {exc.message}")
                     self._step(run, "render", "Video render", "skipped", exc.message)
             else:
-                message = "Video render skipped because a thumbnail or voice-over is missing."
+                message = "Video render skipped because the voice-over is missing."
                 self._warn(run, message)
                 self._step(run, "render", "Video render", "skipped", message)
 

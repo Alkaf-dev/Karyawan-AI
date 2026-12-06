@@ -85,6 +85,41 @@ def join_mp3_parts(parts: list[bytes]) -> bytes:
         return output.read_bytes()
 
 
+# Reference USD prices per landscape/portrait image (1536x1024 or 1024x1536) by model and quality.
+IMAGE_PRICES: dict[str, dict[str, Decimal]] = {
+    "gpt-image-1": {"low": Decimal("0.016"), "medium": Decimal("0.063"), "high": Decimal("0.25")},
+    "gpt-image-1-mini": {"low": Decimal("0.006"), "medium": Decimal("0.015"), "high": Decimal("0.052")},
+}
+
+
+def image_cost(model: str, quality: str | None) -> Decimal:
+    """Estimated cost of one generated image; unknown combinations are priced conservatively."""
+    prices = IMAGE_PRICES.get(model)
+    if not prices:
+        return Decimal("0.08")
+    return prices.get((quality or "high").lower(), prices["high"])
+
+
+THUMBNAIL_FONTS = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+)
+
+
+def wrap_title(text: str, max_chars: int = 16, max_lines: int = 3) -> list[str]:
+    """Break a short title into balanced lines for a thumbnail overlay."""
+    lines: list[str] = []
+    for word in text.split():
+        if lines and len(lines[-1]) + 1 + len(word) <= max_chars:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(word)
+    if len(lines) > max_lines:
+        lines = lines[: max_lines - 1] + [" ".join(lines[max_lines - 1 :])]
+    return lines
+
+
 def probe_duration_seconds(path: Path) -> float | None:
     if not ffprobe_available():
         return None
@@ -122,6 +157,7 @@ class MediaService:
         business_id: uuid.UUID,
         aspect_ratio: str = "16:9",
         filename_prefix: str = "image",
+        quality: str | None = None,
     ) -> tuple[str, Path]:
         provider = settings.image_provider.lower()
         if provider != "openai":
@@ -136,16 +172,21 @@ class MediaService:
                 details={"status": "awaiting_credentials"},
             )
         size = {"16:9": "1536x1024", "9:16": "1024x1536", "1:1": "1024x1024"}.get(aspect_ratio, "1024x1024")
-        estimated = Decimal("0.06")
+        model = settings.image_model
+        quality = (quality or settings.image_quality or "").lower() or None
+        estimated = image_cost(model, quality)
         budget = BudgetService(self.db)
         budget.check_can_spend(business_id, estimated)
         started = datetime.now(timezone.utc)
+        payload = {"model": model, "prompt": prompt, "size": size, "n": 1}
+        if quality and model.startswith("gpt-image"):
+            payload["quality"] = quality
         try:
-            with httpx.Client(timeout=180) as client:
+            with httpx.Client(timeout=240) as client:
                 response = client.post(
                     f"{settings.openai_base_url.rstrip('/')}/images/generations",
                     headers={"Authorization": f"Bearer {api_key}"},
-                    json={"model": settings.image_model, "prompt": prompt, "size": size, "n": 1},
+                    json=payload,
                 )
             if response.status_code >= 400:
                 raise ExternalServiceError(
@@ -168,7 +209,7 @@ class MediaService:
             AIUsageLog(
                 business_id=business_id,
                 provider="openai",
-                model=settings.image_model,
+                model=f"{model}:{quality}" if quality else model,
                 request_type="image_generation",
                 cost_usd=estimated,
                 latency_ms=int((datetime.now(timezone.utc) - started).total_seconds() * 1000),
@@ -330,6 +371,110 @@ class MediaService:
             raise MediaToolNotConfiguredError(f"FFmpeg execution failed: {exc}") from exc
         if result.returncode != 0:
             raise ExternalServiceError(f"FFmpeg failed: {result.stderr[-800:]}")
+        return output
+
+    @staticmethod
+    def slideshow_command(
+        scenes: list[tuple[Path, float]],
+        audio_path: Path,
+        output: Path,
+        *,
+        width: int = 1280,
+        height: int = 720,
+        fps: int = 25,
+    ) -> list[str]:
+        """FFmpeg command: each still gets a slow zoom/pan with short fades, then the narration is muxed in."""
+        command = [settings.ffmpeg_binary, "-y", "-loglevel", "error"]
+        filters: list[str] = []
+        big_w, big_h = width * 2, height * 2  # zoom on an upscaled frame to avoid zoompan jitter
+        for index, (image, seconds) in enumerate(scenes):
+            command += ["-i", str(image)]
+            frames = max(int(round(seconds * fps)), fps)
+            fade = min(0.6, frames / fps / 4)
+            motion = index % 3
+            if motion == 0:  # slow push in
+                zoom = f"min(1+0.12*on/{frames},1.12)"
+                x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+            elif motion == 1:  # slow pull out
+                zoom = f"max(1.12-0.12*on/{frames},1)"
+                x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+            else:  # gentle pan left to right at a fixed zoom
+                zoom = "1.12"
+                x, y = f"(iw-iw/zoom)*on/{frames}", "ih/2-(ih/zoom/2)"
+            filters.append(
+                f"[{index}:v]scale={big_w}:{big_h}:force_original_aspect_ratio=increase,"
+                f"crop={big_w}:{big_h},setsar=1,"
+                f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps},"
+                f"fade=t=in:st=0:d={fade:.2f},fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f},"
+                f"format=yuv420p[v{index}]"
+            )
+        joined = "".join(f"[v{index}]" for index in range(len(scenes)))
+        filters.append(f"{joined}concat=n={len(scenes)}:v=1:a=0[video]")
+        command += [
+            "-i", str(audio_path),
+            "-filter_complex", ";".join(filters),
+            "-map", "[video]", "-map", f"{len(scenes)}:a",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            "-shortest", "-movflags", "+faststart",
+            str(output),
+        ]
+        return command
+
+    def render_slideshow(
+        self,
+        scenes: list[tuple[Path, float]],
+        audio_path: Path,
+        *,
+        aspect_ratio: str = "16:9",
+        output_name: str = "story.mp4",
+    ) -> Path:
+        if not ffmpeg_available():
+            raise MediaToolNotConfiguredError(
+                "FFmpeg is not installed on this machine. Install FFmpeg and set FFMPEG_BINARY to enable rendering.",
+                details={"status": "media_tool_missing", "binary": settings.ffmpeg_binary},
+            )
+        if not scenes:
+            raise ExternalServiceError("A slideshow needs at least one scene image.")
+        width, height = {"9:16": (720, 1280), "1:1": (1080, 1080)}.get(aspect_ratio, (1280, 720))
+        output = Path(tempfile.gettempdir()) / f"karyawan-{uuid.uuid4().hex[:8]}-{output_name}"
+        command = self.slideshow_command(scenes, audio_path, output, width=width, height=height)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=3600)
+        except subprocess.SubprocessError as exc:
+            raise MediaToolNotConfiguredError(f"FFmpeg execution failed: {exc}") from exc
+        if result.returncode != 0 or not output.exists():
+            raise ExternalServiceError(f"FFmpeg failed: {result.stderr[-800:]}")
+        return output
+
+    def compose_thumbnail(self, image_path: Path, title: str) -> Path:
+        """Overlay a bold, high-contrast title on the lower part of a thumbnail image."""
+        font = next((Path(f) for f in THUMBNAIL_FONTS if Path(f).exists()), None)
+        lines = wrap_title(title.upper())
+        if not ffmpeg_available() or font is None or not lines:
+            return image_path
+        work = Path(tempfile.mkdtemp(prefix="karyawan-thumb-"))
+        text_file = work / "title.txt"
+        text_file.write_text("\n".join(lines), encoding="utf-8")
+        output = work / "thumbnail.png"
+        font_arg = font.as_posix().replace(":", "\\:")
+        text_arg = text_file.as_posix().replace(":", "\\:")
+        vf = (
+            "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,"
+            "drawbox=x=0:y=ih*0.48:w=iw:h=ih*0.52:color=black@0.45:t=fill,"
+            f"drawtext=fontfile='{font_arg}':textfile='{text_arg}':fontsize={88 if len(lines) < 3 else 74}:"
+            "fontcolor=#FFD54A:borderw=5:bordercolor=black:line_spacing=8:"
+            "x=(w-text_w)/2:y=h-text_h-48"
+        )
+        result = subprocess.run(
+            [settings.ffmpeg_binary, "-y", "-loglevel", "error", "-i", str(image_path), "-vf", vf,
+             "-frames:v", "1", str(output)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode != 0 or not output.exists():
+            raise ExternalServiceError(f"Thumbnail text overlay failed: {result.stderr[-400:]}")
         return output
 
     def persist_render(self, render_path: Path, subdir: str = "videos") -> tuple[str, Path]:

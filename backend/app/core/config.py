@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     cheap_llm_model: str = "gpt-4o-mini"
     image_provider: str = "openai"
     image_model: str = "gpt-image-1"
+    # low | medium | high (gpt-image models). Story videos use one image per scene, so this drives cost.
+    image_quality: str = "medium"
     tts_provider: str = "openai"
     tts_model: str = "gpt-4o-mini-tts"
     tts_voice: str = "onyx"

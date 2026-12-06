@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.database import SessionLocal
+from app.models.content import ContentAsset, ContentProject, ContentScript
+from app.services import content_factory as factory_module
+from app.services.budget import BudgetService
+from app.services.content_factory import (
+    ContentFactory,
+    allocate_scene_seconds,
+    images_for_seconds,
+    narration_text,
+    script_sections,
+)
+from app.services.media import MediaService, image_cost, wrap_title
+from app.services.storage import get_storage
+
+BODY = (
+    "## 1. Hutan Tarik\n\nRaden Wijaya membuka hutan Tarik.\n\n"
+    "[VISUAL] Hutan lebat di Jawa Timur.\n\n"
+    "## 2. Pemberontakan\n\nRanggalawe memberontak. Nambi juga.\n\n[VISUAL] Prajurit berkuda.\n"
+)
+
+
+def test_script_sections_keep_visuals_and_full_narration():
+    sections = script_sections("Pernahkah kamu bertanya?", BODY, "Subscribe ya.")
+    assert [s["title"] for s in sections] == ["Pembuka", "1. Hutan Tarik", "2. Pemberontakan"]
+    assert sections[0]["narration"] == "Pernahkah kamu bertanya?"
+    assert sections[1]["visual"] == "Hutan lebat di Jawa Timur."
+    assert sections[2]["narration"].endswith("Subscribe ya.")
+    assert all("VISUAL" not in s["narration"] for s in sections)
+    spoken = " ".join(narration_text("Pernahkah kamu bertanya?", BODY, "Subscribe ya.").split())
+    assert " ".join(" ".join(s["narration"] for s in sections).split()) == spoken
+
+
+def test_script_without_headings_is_one_section():
+    sections = script_sections("Hook.", "Isi pertama.\n\nIsi kedua.", "CTA.")
+    assert len(sections) == 1
+    assert sections[0]["narration"].startswith("Hook.") and sections[0]["narration"].endswith("CTA.")
+
+
+def test_scene_timing_follows_narration_length():
+    sections = [{"narration": "a" * 100}, {"narration": "b" * 300}]
+    timings = allocate_scene_seconds(sections, 100.0, [1, 3])
+    assert timings[0] == [25.0]
+    assert [round(t, 2) for t in timings[1][:2]] == [25.0, 25.0]
+    assert round(sum(sum(row) for row in timings), 2) == 101.0  # +1s tail so video covers the audio
+    assert images_for_seconds(10, 35) == 1 and images_for_seconds(80, 35) == 2 and images_for_seconds(500, 35) == 3
+
+
+def test_image_cost_and_title_wrap():
+    assert image_cost("gpt-image-1-mini", "medium") == Decimal("0.015")
+    assert image_cost("gpt-image-1", None) == Decimal("0.25")
+    assert image_cost("unknown-model", "low") == Decimal("0.08")
+    assert wrap_title("MISTERI KERAJAAN MAJAPAHIT") == ["MISTERI KERAJAAN", "MAJAPAHIT"]
+    assert len(wrap_title("satu dua tiga empat lima enam tujuh delapan sembilan", max_chars=8)) == 3
+
+
+def test_slideshow_command_has_one_zoom_chain_per_scene(tmp_path):
+    scenes = [(tmp_path / f"{i}.png", 12.0) for i in range(4)]
+    command = MediaService.slideshow_command(scenes, tmp_path / "a.mp3", tmp_path / "out.mp4")
+    graph = command[command.index("-filter_complex") + 1]
+    assert graph.count("zoompan=") == 4
+    assert "concat=n=4:v=1:a=0[video]" in graph
+    assert "d=300:" in graph  # 12 s at 25 fps
+    assert command[command.index("-map") + 3] == "4:a" and "-shortest" in command
+
+
+def test_render_story_video_generates_scenes_once_and_reuses_them(client, owner_headers, business, monkeypatch):
+    client.put(
+        f"/api/v1/businesses/{business['id']}/budgets",
+        headers=owner_headers,
+        json={"month": BudgetService.current_month(), "total_amount": "5", "ai_budget": "4"},
+    )
+    business_id = uuid.UUID(business["id"])
+    monkeypatch.setattr(settings, "image_model", "gpt-image-1-mini")
+    monkeypatch.setattr(settings, "image_quality", "medium")
+    monkeypatch.setattr(factory_module, "ffmpeg_available", lambda: True)
+    monkeypatch.setattr(factory_module, "probe_duration_seconds", lambda path: 90.0)
+    generated: list[str] = []
+
+    def fake_generate_image(self, prompt, *, business_id, aspect_ratio="16:9", filename_prefix="image", quality=None):
+        generated.append(prompt)
+        BudgetService(self.db).record_ai_spend(business_id, Decimal("0.015"), reason="image_generation")
+        return get_storage().save_bytes(b"png", f"{filename_prefix}.png", subdir="images")
+
+    rendered: list[list[tuple[Path, float]]] = []
+
+    def fake_render(self, scenes, audio_path, *, aspect_ratio="16:9", output_name="story.mp4"):
+        rendered.append(scenes)
+        out = Path(get_storage().root) / f"tmp-{uuid.uuid4().hex[:6]}.mp4"
+        out.write_bytes(b"mp4")
+        return out
+
+    def fake_llm(self, **kwargs):
+        class Result:
+            @staticmethod
+            def try_json():
+                return {
+                    "style": "oil painting",
+                    "thumbnail": "A king on a throne",
+                    "sections": [{"section": 0, "prompts": ["Misty dawn over a Javanese forest"]}],
+                }
+
+        return Result(), None
+
+    monkeypatch.setattr(MediaService, "generate_image", fake_generate_image)
+    monkeypatch.setattr(MediaService, "render_slideshow", fake_render)
+    monkeypatch.setattr(MediaService, "compose_thumbnail", lambda self, path, title: path)
+    monkeypatch.setattr(ContentFactory, "_run_llm", fake_llm)
+
+    db = SessionLocal()
+    try:
+        project = ContentProject(business_id=business_id, title="Misteri Majapahit: Kejayaan", status="script_ready")
+        db.add(project)
+        db.flush()
+        db.add(ContentScript(project_id=project.id, business_id=business_id, hook="Hook.", body=BODY, cta="CTA."))
+        url, _ = get_storage().save_bytes(b"mp3", "narration.mp3", subdir="audio")
+        db.add(ContentAsset(project_id=project.id, business_id=business_id, asset_type="audio",
+                            name="Narration", storage_url=url, mime_type="audio/mpeg", meta={}))
+        db.commit()
+
+        factory = ContentFactory(db)
+        video = factory.render_video(db.get(factory_module.Business, business_id), project)
+        assert video.asset_type == "video" and video.meta["scenes"] == 3
+        assert video.meta["new_images"] == 3
+        assert len(generated) == 4  # three scenes + one thumbnail
+        assert generated[0].startswith("Misty dawn over a Javanese forest Style: oil painting.")
+        assert "No text" in generated[0]
+        assert round(sum(seconds for _, seconds in rendered[0]), 2) == 91.0
+        thumbs = db.scalars(select(ContentAsset).where(ContentAsset.project_id == project.id,
+                                                       ContentAsset.asset_type == "thumbnail")).all()
+        assert len(thumbs) == 1 and thumbs[0].meta["title_text"] == "Misteri Majapahit"
+        assert Decimal(video.meta["ai_spend_usd"]) == Decimal("0.060000")
+
+        again = factory.render_video(db.get(factory_module.Business, business_id), project)
+        assert len(generated) == 4  # nothing paid twice
+        assert again.meta["new_images"] == 0 and len(rendered[1]) == 3
+    finally:
+        db.close()
