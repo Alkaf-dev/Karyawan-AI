@@ -24,6 +24,7 @@ import {
   type PersonRig,
   type ScreenSlot,
 } from "@/components/office/office-3d-models";
+import { SkinnedFigure, loadCharacterModel } from "@/components/office/office-3d-skinned";
 import {
   buildLayout,
   planRoute,
@@ -35,11 +36,15 @@ import {
   type Leg,
 } from "@/lib/office-floors";
 import { lookForCharacter } from "@/lib/office-character-looks";
-import { characterFor } from "@/lib/office-characters";
+import { activityForState, characterFor, getCharacter } from "@/lib/office-characters";
+
+import { applyPose, targetPose, type Pose } from "./office-3d-poses";
 import type { OfficeEmployee, OfficeSnapshot } from "@/lib/office-types";
 
 const FLOOR_GAP = 3.1;
 const WALK_SPEED = 1.7;
+/** Ground speed of a rigged model's walk clip at normal playback, in office units per second. */
+const MODEL_STRIDE_SPEED = 0.6;
 const ELEVATOR_SECONDS = 1.3;
 const CARD_ZOOM = 1.3;
 const MODE_KEY = "karyawan-office-3d-mode";
@@ -102,19 +107,6 @@ const STATE_EMOJI: Record<string, string> = {
   ERROR: "⚠️",
 };
 
-const TYPING = new Set([
-  "WORKING",
-  "RESEARCHING",
-  "WRITING",
-  "DESIGNING",
-  "VIDEO_EDITING",
-  "EDITING",
-  "POSTING",
-  "REVIEWING",
-  "DEVELOPING",
-  "RECORDING",
-]);
-
 type Callbacks = {
   onSelectEmployee: (id: string | null) => void;
   onSelectRoom: (id: string | null) => void;
@@ -146,6 +138,10 @@ type PersonView = {
   badge: HTMLDivElement;
   /** Library character the figure was built from; a change rebuilds the figure in place. */
   characterId: string;
+  /** The character's rigged GLB once converted and loaded; the procedural figure stands in until then. */
+  skinned: SkinnedFigure | null;
+  /** Eased joint values of the procedural figure, blending between activity poses. */
+  pose: Pose | null;
 };
 
 /**
@@ -713,9 +709,30 @@ function createEngine(
   };
 
   const buildFigure = (employeeId: string, character: ReturnType<typeof characterFor>) => {
-    const rig = makePerson(lookForCharacter(character.id), { female: character.gender === "female", seed: hashString(employeeId) });
+    const rig = makePerson(lookForCharacter(character.id), { female: character.gender === "female", seed: hashString(employeeId), characterId: character.id });
     rig.hit.userData.employeeId = employeeId;
     return rig;
+  };
+
+  /** Swap the procedural stand-in for the character's GLB when the registry marks one ready. */
+  const attachModel = (view: PersonView) => {
+    view.skinned?.dispose();
+    view.skinned = null;
+    const character = getCharacter(view.characterId);
+    const pending = character ? loadCharacterModel(character) : null;
+    if (!character || !pending) return; // pending_conversion: keep the procedural figure
+    const rig = view.rig;
+    pending
+      .then((gltf) => {
+        if (disposed || view.rig !== rig || view.characterId !== character.id) return;
+        const figure = new SkinnedFigure(gltf, character);
+        rig.body.visible = false;
+        rig.root.add(figure.object);
+        view.skinned = figure;
+      })
+      .catch(() => {
+        // a missing or broken GLB never breaks the office: keep the procedural figure
+      });
   };
 
   const syncPeople = (data: OfficeSnapshot) => {
@@ -724,6 +741,7 @@ function createEngine(
     for (const [id, view] of people) {
       if (!ids.has(id)) {
         view.rig.root.removeFromParent();
+        view.skinned?.dispose();
         view.card.remove();
         view.badge.remove();
         people.delete(id);
@@ -743,6 +761,7 @@ function createEngine(
         view.rig.root.rotation.y = rotation;
         parent?.add(view.rig.root);
         view.characterId = character.id;
+        attachModel(view);
       }
       if (!view) {
         const rig = buildFigure(employee.id, character);
@@ -763,9 +782,12 @@ function createEngine(
           card,
           badge,
           characterId: character.id,
+          skinned: null,
+          pose: null,
         };
         people.set(employee.id, view);
         attach(view, here.floor);
+        attachModel(view);
       }
       const tx = position?.target_x ?? position?.x ?? 0;
       const ty = position?.target_y ?? position?.y ?? 0;
@@ -870,67 +892,26 @@ function createEngine(
     while (delta < -Math.PI) delta += Math.PI * 2;
     rig.root.rotation.y = current + delta * Math.min(1, dt * 10);
 
+    if (view.skinned) {
+      const figure = view.skinned;
+      figure.setActivity(activityForState(view.state, { seated, moving }));
+      figure.setWalkRate(WALK_SPEED / MODEL_STRIDE_SPEED);
+      // sit on the chair: lift the clip's hips to the seat
+      figure.object.position.y = seated ? SEAT_HEIGHT + 0.04 - figure.sitHipHeight : 0;
+      if (seated) rig.root.position.z = view.pos.y + 0.02;
+      figure.update(dt);
+      rig.ring.visible = view.id === selectedEmployee;
+      return;
+    }
+
     for (const prop of rig.props) prop.visible = !seated;
     if (rig.skirt) rig.skirt.rotation.x = seated ? -1.35 : 0;
-
-    if (seated) {
-      const typing = TYPING.has(view.state);
-      const thinking = view.state === "THINKING";
-      rig.root.position.z = view.pos.y + 0.02;
-      rig.hips.position.y = SEAT_HEIGHT + 0.06;
-      // thighs on the seat, knees bent so the shins drop towards the floor
-      rig.legL.rotation.x = -Math.PI / 2 + 0.12;
-      rig.legR.rotation.x = -Math.PI / 2 + 0.08;
-      rig.shinL.rotation.x = Math.PI / 2 - 0.05;
-      rig.shinR.rotation.x = Math.PI / 2 + 0.05;
-      // lean in to the desk; elbows bent, hands on the keyboard
-      rig.spine.rotation.x = typing ? 0.1 : 0.03;
-      const tap = typing ? 0.12 : 0;
-      rig.armL.rotation.x = -0.55 + Math.sin(t * 15) * tap * 0.4;
-      rig.armR.rotation.x = -0.55 + Math.sin(t * 15 + 1.9) * tap * 0.4;
-      rig.foreL.rotation.x = -0.95 + Math.sin(t * 15) * tap;
-      rig.foreR.rotation.x = -0.95 + Math.sin(t * 15 + 1.9) * tap;
-      if (thinking) {
-        // one hand up to the chin
-        rig.armR.rotation.x = -0.9;
-        rig.foreR.rotation.x = -2.0;
-      }
-      rig.head.rotation.x = thinking ? -0.12 + Math.sin(t) * 0.05 : typing ? 0.12 : 0.04;
-      rig.head.rotation.y = thinking ? Math.sin(t * 0.7) * 0.25 : typing ? Math.sin(t * 0.4) * 0.06 : 0;
-      rig.body.position.y = Math.sin(t * 1.5) * 0.004;
-    } else if (moving) {
-      view.walk += dt * 9;
-      const swing = Math.sin(view.walk);
-      rig.hips.position.y = 0.415 + Math.abs(Math.cos(view.walk)) * 0.025;
-      rig.legL.rotation.x = swing * 0.5;
-      rig.legR.rotation.x = -swing * 0.5;
-      // the trailing leg bends at the knee
-      rig.shinL.rotation.x = Math.max(0, -swing) * 0.7 + 0.05;
-      rig.shinR.rotation.x = Math.max(0, swing) * 0.7 + 0.05;
-      rig.spine.rotation.x = 0.05;
-      rig.armL.rotation.x = -swing * 0.5;
-      rig.armR.rotation.x = rig.holding ? -0.15 + swing * 0.08 : swing * 0.5;
-      rig.foreL.rotation.x = -0.35;
-      rig.foreR.rotation.x = rig.holding ? -1.15 : -0.35;
-      rig.head.rotation.set(0, 0, 0);
-      rig.body.position.y = 0;
-    } else {
-      rig.hips.position.y = 0.42;
-      rig.legL.rotation.x = 0;
-      rig.legR.rotation.x = 0;
-      rig.shinL.rotation.x = 0;
-      rig.shinR.rotation.x = 0;
-      rig.spine.rotation.x = Math.sin(t * 1.6) * 0.015;
-      rig.armL.rotation.x = Math.sin(t * 1.3) * 0.04;
-      rig.armR.rotation.x = -Math.sin(t * 1.3) * 0.04;
-      rig.foreL.rotation.x = -0.15;
-      // standing with something in hand: hold it up in front, glancing at it now and then
-      rig.foreR.rotation.x = rig.holding ? -1.25 + Math.sin(t * 0.9) * 0.05 : -0.15;
-      if (rig.holding) rig.armR.rotation.x = -0.2;
-      rig.head.rotation.x = 0;
-      rig.head.rotation.y = Math.sin(t * 0.5) * 0.2;
-      rig.body.position.y = 0;
-    }
+    if (seated) rig.root.position.z = view.pos.y + 0.02;
+    if (moving) view.walk += dt * 9;
+    const activity = activityForState(view.state, { seated, moving });
+    const target = targetPose({ activity, seated, t, walk: view.walk, holding: rig.holding, carryLeft: rig.carryLeft, thinking: view.state === "THINKING" });
+    // a fast follow while walking keeps the stride crisp; other activities blend softly
+    view.pose = applyPose(rig, target, view.pose, dt, moving ? 24 : 8);
     rig.ring.visible = view.id === selectedEmployee;
   };
 
@@ -1353,6 +1334,7 @@ function createEngine(
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("wheel", onWheel);
       for (const view of people.values()) {
+        view.skinned?.dispose();
         view.card.remove();
         view.badge.remove();
       }

@@ -1,614 +1,1368 @@
 {
-  "schemaVersion": "1.0.0",
-  "library": "AI Virtual Office Character Library",
-  "style": "isometric-chibi",
-  "imageFormat": "png",
-  "transparentBackground": true,
-  "gridSource": {
-    "file": "assets/source/character-sheet.png",
-    "columns": 8,
-    "rows": 5
-  },
+  "library": "AI Virtual Office - Individual Character References",
+  "version": 2,
+  "count": 40,
+  "note": "Reference PNGs are 2D art; 3D models are GLB files converted separately (see tools/office-characters).",
   "characters": [
     {
       "id": "m-01",
+      "name": "Manager 01",
       "gender": "male",
       "role": "manager",
-      "variant": 1,
-      "pose": "presenting",
-      "asset": "assets/characters/male/m-01-manager.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 1
+      "reference_image": "assets/characters/references/male/m-01-manager.png",
+      "source_image": "male/m-01-manager.png",
+      "size": [
+        79,
+        149
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-01.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male manager office agent"
-    },
-    {
-      "id": "f-01",
-      "gender": "female",
-      "role": "manager",
-      "variant": 1,
-      "pose": "presenting",
-      "asset": "assets/characters/female/f-01-manager.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 2
-      },
-      "alt": "Faceless isometric chibi female manager office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-02",
+      "name": "Executive 02",
       "gender": "male",
-      "role": "developer",
-      "variant": 2,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/male/m-02-developer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 3
+      "role": "executive",
+      "reference_image": "assets/characters/references/male/m-02-executive.png",
+      "source_image": "male/m-02-executive.png",
+      "size": [
+        90,
+        150
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-02.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male developer office agent"
-    },
-    {
-      "id": "f-02",
-      "gender": "female",
-      "role": "developer",
-      "variant": 2,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/female/f-02-developer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 4
-      },
-      "alt": "Faceless isometric chibi female developer office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-03",
+      "name": "Developer 03",
       "gender": "male",
-      "role": "researcher",
-      "variant": 3,
-      "pose": "working-laptop",
-      "asset": "assets/characters/male/m-03-researcher.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 5
+      "role": "developer",
+      "reference_image": "assets/characters/references/male/m-03-developer.png",
+      "source_image": "male/m-03-developer.png",
+      "size": [
+        90,
+        158
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-03.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male researcher office agent"
-    },
-    {
-      "id": "f-03",
-      "gender": "female",
-      "role": "researcher",
-      "variant": 3,
-      "pose": "working-laptop",
-      "asset": "assets/characters/female/f-03-researcher.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 6
-      },
-      "alt": "Faceless isometric chibi female researcher office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-04",
+      "name": "Analyst 04",
       "gender": "male",
-      "role": "marketing",
-      "variant": 4,
-      "pose": "holding-notes",
-      "asset": "assets/characters/male/m-04-marketing.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 7
+      "role": "analyst",
+      "reference_image": "assets/characters/references/male/m-04-analyst.png",
+      "source_image": "male/m-04-analyst.png",
+      "size": [
+        87,
+        161
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-04.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male marketing office agent"
-    },
-    {
-      "id": "f-04",
-      "gender": "female",
-      "role": "marketing",
-      "variant": 4,
-      "pose": "holding-notes",
-      "asset": "assets/characters/female/f-04-marketing.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 1,
-        "column": 8
-      },
-      "alt": "Faceless isometric chibi female marketing office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-05",
+      "name": "Assistant 05",
       "gender": "male",
-      "role": "finance",
-      "variant": 5,
-      "pose": "working-laptop",
-      "asset": "assets/characters/male/m-05-finance.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 1
+      "role": "assistant",
+      "reference_image": "assets/characters/references/male/m-05-assistant.png",
+      "source_image": "male/m-05-assistant.png",
+      "size": [
+        93,
+        163
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-05.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male finance office agent"
-    },
-    {
-      "id": "f-05",
-      "gender": "female",
-      "role": "finance",
-      "variant": 5,
-      "pose": "working-laptop",
-      "asset": "assets/characters/female/f-05-finance.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 2
-      },
-      "alt": "Faceless isometric chibi female finance office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-06",
+      "name": "Finance 06",
       "gender": "male",
-      "role": "assistant",
-      "variant": 6,
-      "pose": "holding-notes",
-      "asset": "assets/characters/male/m-06-assistant.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 3
+      "role": "finance",
+      "reference_image": "assets/characters/references/male/m-06-finance.png",
+      "source_image": "male/m-06-finance.png",
+      "size": [
+        88,
+        161
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-06.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male assistant office agent"
-    },
-    {
-      "id": "f-06",
-      "gender": "female",
-      "role": "assistant",
-      "variant": 6,
-      "pose": "holding-notes",
-      "asset": "assets/characters/female/f-06-assistant.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 4
-      },
-      "alt": "Faceless isometric chibi female assistant office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-07",
+      "name": "Team Lead 07",
       "gender": "male",
-      "role": "hr",
-      "variant": 7,
-      "pose": "thinking",
-      "asset": "assets/characters/male/m-07-hr.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 5
+      "role": "team-lead",
+      "reference_image": "assets/characters/references/male/m-07-team-lead.png",
+      "source_image": "male/m-07-team-lead.png",
+      "size": [
+        97,
+        161
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-07.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male hr office agent"
-    },
-    {
-      "id": "f-07",
-      "gender": "female",
-      "role": "hr",
-      "variant": 7,
-      "pose": "thinking",
-      "asset": "assets/characters/female/f-07-hr.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 6
-      },
-      "alt": "Faceless isometric chibi female hr office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-08",
+      "name": "Researcher 08",
       "gender": "male",
-      "role": "operations",
-      "variant": 8,
-      "pose": "using-phone",
-      "asset": "assets/characters/male/m-08-operations.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 7
+      "role": "researcher",
+      "reference_image": "assets/characters/references/male/m-08-researcher.png",
+      "source_image": "male/m-08-researcher.png",
+      "size": [
+        90,
+        163
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-08.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male operations office agent"
-    },
-    {
-      "id": "f-08",
-      "gender": "female",
-      "role": "operations",
-      "variant": 8,
-      "pose": "using-phone",
-      "asset": "assets/characters/female/f-08-operations.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 2,
-        "column": 8
-      },
-      "alt": "Faceless isometric chibi female operations office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-09",
+      "name": "Operations 09",
       "gender": "male",
-      "role": "designer",
-      "variant": 9,
-      "pose": "thinking",
-      "asset": "assets/characters/male/m-09-designer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 1
+      "role": "operations",
+      "reference_image": "assets/characters/references/male/m-09-operations.png",
+      "source_image": "male/m-09-operations.png",
+      "size": [
+        94,
+        166
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-09.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male designer office agent"
-    },
-    {
-      "id": "f-09",
-      "gender": "female",
-      "role": "designer",
-      "variant": 9,
-      "pose": "thinking",
-      "asset": "assets/characters/female/f-09-designer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 2
-      },
-      "alt": "Faceless isometric chibi female designer office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-10",
+      "name": "Support 10",
       "gender": "male",
-      "role": "analyst",
-      "variant": 10,
-      "pose": "using-phone",
-      "asset": "assets/characters/male/m-10-analyst.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 3
+      "role": "support",
+      "reference_image": "assets/characters/references/male/m-10-support.png",
+      "source_image": "male/m-10-support.png",
+      "size": [
+        104,
+        166
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-10.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male analyst office agent"
-    },
-    {
-      "id": "f-10",
-      "gender": "female",
-      "role": "analyst",
-      "variant": 10,
-      "pose": "using-phone",
-      "asset": "assets/characters/female/f-10-analyst.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 4
-      },
-      "alt": "Faceless isometric chibi female analyst office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-11",
+      "name": "Manager 11",
       "gender": "male",
       "role": "manager",
-      "variant": 11,
-      "pose": "drinking-coffee",
-      "asset": "assets/characters/male/m-11-manager.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 5
+      "reference_image": "assets/characters/references/male/m-11-manager.png",
+      "source_image": "male/m-11-manager.png",
+      "size": [
+        90,
+        161
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-11.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male manager office agent"
-    },
-    {
-      "id": "f-11",
-      "gender": "female",
-      "role": "manager",
-      "variant": 11,
-      "pose": "drinking-coffee",
-      "asset": "assets/characters/female/f-11-manager.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 6
-      },
-      "alt": "Faceless isometric chibi female manager office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-12",
+      "name": "Executive 12",
       "gender": "male",
-      "role": "developer",
-      "variant": 12,
-      "pose": "focused-work",
-      "asset": "assets/characters/male/m-12-developer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 7
+      "role": "executive",
+      "reference_image": "assets/characters/references/male/m-12-executive.png",
+      "source_image": "male/m-12-executive.png",
+      "size": [
+        89,
+        163
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-12.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male developer office agent"
-    },
-    {
-      "id": "f-12",
-      "gender": "female",
-      "role": "developer",
-      "variant": 12,
-      "pose": "focused-work",
-      "asset": "assets/characters/female/f-12-developer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 3,
-        "column": 8
-      },
-      "alt": "Faceless isometric chibi female developer office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-13",
+      "name": "Developer 13",
       "gender": "male",
-      "role": "researcher",
-      "variant": 13,
-      "pose": "drinking-coffee",
-      "asset": "assets/characters/male/m-13-researcher.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 1
+      "role": "developer",
+      "reference_image": "assets/characters/references/male/m-13-developer.png",
+      "source_image": "male/m-13-developer.png",
+      "size": [
+        91,
+        164
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-13.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male researcher office agent"
-    },
-    {
-      "id": "f-13",
-      "gender": "female",
-      "role": "researcher",
-      "variant": 13,
-      "pose": "drinking-coffee",
-      "asset": "assets/characters/female/f-13-researcher.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 2
-      },
-      "alt": "Faceless isometric chibi female researcher office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-14",
+      "name": "Analyst 14",
       "gender": "male",
-      "role": "marketing",
-      "variant": 14,
-      "pose": "focused-work",
-      "asset": "assets/characters/male/m-14-marketing.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 3
+      "role": "analyst",
+      "reference_image": "assets/characters/references/male/m-14-analyst.png",
+      "source_image": "male/m-14-analyst.png",
+      "size": [
+        81,
+        164
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-14.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male marketing office agent"
-    },
-    {
-      "id": "f-14",
-      "gender": "female",
-      "role": "marketing",
-      "variant": 14,
-      "pose": "focused-work",
-      "asset": "assets/characters/female/f-14-marketing.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 4
-      },
-      "alt": "Faceless isometric chibi female marketing office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-15",
+      "name": "Assistant 15",
       "gender": "male",
-      "role": "finance",
-      "variant": 15,
-      "pose": "presenting",
-      "asset": "assets/characters/male/m-15-finance.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 5
+      "role": "assistant",
+      "reference_image": "assets/characters/references/male/m-15-assistant.png",
+      "source_image": "male/m-15-assistant.png",
+      "size": [
+        90,
+        165
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-15.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male finance office agent"
-    },
-    {
-      "id": "f-15",
-      "gender": "female",
-      "role": "finance",
-      "variant": 15,
-      "pose": "presenting",
-      "asset": "assets/characters/female/f-15-finance.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 6
-      },
-      "alt": "Faceless isometric chibi female finance office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-16",
+      "name": "Finance 16",
       "gender": "male",
-      "role": "assistant",
-      "variant": 16,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/male/m-16-assistant.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 7
+      "role": "finance",
+      "reference_image": "assets/characters/references/male/m-16-finance.png",
+      "source_image": "male/m-16-finance.png",
+      "size": [
+        88,
+        166
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-16.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male assistant office agent"
-    },
-    {
-      "id": "f-16",
-      "gender": "female",
-      "role": "assistant",
-      "variant": 16,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/female/f-16-assistant.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 4,
-        "column": 8
-      },
-      "alt": "Faceless isometric chibi female assistant office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-17",
+      "name": "Team Lead 17",
       "gender": "male",
-      "role": "hr",
-      "variant": 17,
-      "pose": "presenting",
-      "asset": "assets/characters/male/m-17-hr.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 1
+      "role": "team-lead",
+      "reference_image": "assets/characters/references/male/m-17-team-lead.png",
+      "source_image": "male/m-17-team-lead.png",
+      "size": [
+        91,
+        167
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-17.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male hr office agent"
-    },
-    {
-      "id": "f-17",
-      "gender": "female",
-      "role": "hr",
-      "variant": 17,
-      "pose": "presenting",
-      "asset": "assets/characters/female/f-17-hr.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 2
-      },
-      "alt": "Faceless isometric chibi female hr office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-18",
+      "name": "Researcher 18",
       "gender": "male",
-      "role": "operations",
-      "variant": 18,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/male/m-18-operations.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 3
+      "role": "researcher",
+      "reference_image": "assets/characters/references/male/m-18-researcher.png",
+      "source_image": "male/m-18-researcher.png",
+      "size": [
+        83,
+        167
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-18.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male operations office agent"
-    },
-    {
-      "id": "f-18",
-      "gender": "female",
-      "role": "operations",
-      "variant": 18,
-      "pose": "carrying-tablet",
-      "asset": "assets/characters/female/f-18-operations.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 4
-      },
-      "alt": "Faceless isometric chibi female operations office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-19",
+      "name": "Operations 19",
       "gender": "male",
-      "role": "designer",
-      "variant": 19,
-      "pose": "working-laptop",
-      "asset": "assets/characters/male/m-19-designer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 5
+      "role": "operations",
+      "reference_image": "assets/characters/references/male/m-19-operations.png",
+      "source_image": "male/m-19-operations.png",
+      "size": [
+        97,
+        164
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-19.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male designer office agent"
-    },
-    {
-      "id": "f-19",
-      "gender": "female",
-      "role": "designer",
-      "variant": 19,
-      "pose": "working-laptop",
-      "asset": "assets/characters/female/f-19-designer.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 6
-      },
-      "alt": "Faceless isometric chibi female designer office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "m-20",
+      "name": "Support 20",
       "gender": "male",
-      "role": "analyst",
-      "variant": 20,
-      "pose": "holding-notes",
-      "asset": "assets/characters/male/m-20-analyst.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 7
+      "role": "support",
+      "reference_image": "assets/characters/references/male/m-20-support.png",
+      "source_image": "male/m-20-support.png",
+      "size": [
+        83,
+        166
+      ],
+      "model": {
+        "path": "assets/characters/models/male/m-20.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi male analyst office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-01",
+      "name": "Manager 01",
+      "gender": "female",
+      "role": "manager",
+      "reference_image": "assets/characters/references/female/f-01-manager.png",
+      "source_image": "female/f-01-manager.png",
+      "size": [
+        84,
+        159
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-01.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-02",
+      "name": "Executive 02",
+      "gender": "female",
+      "role": "executive",
+      "reference_image": "assets/characters/references/female/f-02-executive.png",
+      "source_image": "female/f-02-executive.png",
+      "size": [
+        86,
+        160
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-02.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-03",
+      "name": "Developer 03",
+      "gender": "female",
+      "role": "developer",
+      "reference_image": "assets/characters/references/female/f-03-developer.png",
+      "source_image": "female/f-03-developer.png",
+      "size": [
+        92,
+        167
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-03.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-04",
+      "name": "Analyst 04",
+      "gender": "female",
+      "role": "analyst",
+      "reference_image": "assets/characters/references/female/f-04-analyst.png",
+      "source_image": "female/f-04-analyst.png",
+      "size": [
+        84,
+        165
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-04.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-05",
+      "name": "Assistant 05",
+      "gender": "female",
+      "role": "assistant",
+      "reference_image": "assets/characters/references/female/f-05-assistant.png",
+      "source_image": "female/f-05-assistant.png",
+      "size": [
+        86,
+        164
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-05.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-06",
+      "name": "Finance 06",
+      "gender": "female",
+      "role": "finance",
+      "reference_image": "assets/characters/references/female/f-06-finance.png",
+      "source_image": "female/f-06-finance.png",
+      "size": [
+        96,
+        167
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-06.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-07",
+      "name": "Team Lead 07",
+      "gender": "female",
+      "role": "team-lead",
+      "reference_image": "assets/characters/references/female/f-07-team-lead.png",
+      "source_image": "female/f-07-team-lead.png",
+      "size": [
+        94,
+        164
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-07.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-08",
+      "name": "Researcher 08",
+      "gender": "female",
+      "role": "researcher",
+      "reference_image": "assets/characters/references/female/f-08-researcher.png",
+      "source_image": "female/f-08-researcher.png",
+      "size": [
+        92,
+        166
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-08.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-09",
+      "name": "Operations 09",
+      "gender": "female",
+      "role": "operations",
+      "reference_image": "assets/characters/references/female/f-09-operations.png",
+      "source_image": "female/f-09-operations.png",
+      "size": [
+        89,
+        168
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-09.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-10",
+      "name": "Support 10",
+      "gender": "female",
+      "role": "support",
+      "reference_image": "assets/characters/references/female/f-10-support.png",
+      "source_image": "female/f-10-support.png",
+      "size": [
+        111,
+        169
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-10.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-11",
+      "name": "Manager 11",
+      "gender": "female",
+      "role": "manager",
+      "reference_image": "assets/characters/references/female/f-11-manager.png",
+      "source_image": "female/f-11-manager.png",
+      "size": [
+        92,
+        199
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-11.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-12",
+      "name": "Executive 12",
+      "gender": "female",
+      "role": "executive",
+      "reference_image": "assets/characters/references/female/f-12-executive.png",
+      "source_image": "female/f-12-executive.png",
+      "size": [
+        87,
+        199
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-12.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-13",
+      "name": "Developer 13",
+      "gender": "female",
+      "role": "developer",
+      "reference_image": "assets/characters/references/female/f-13-developer.png",
+      "source_image": "female/f-13-developer.png",
+      "size": [
+        90,
+        202
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-13.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-14",
+      "name": "Analyst 14",
+      "gender": "female",
+      "role": "analyst",
+      "reference_image": "assets/characters/references/female/f-14-analyst.png",
+      "source_image": "female/f-14-analyst.png",
+      "size": [
+        93,
+        201
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-14.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-15",
+      "name": "Assistant 15",
+      "gender": "female",
+      "role": "assistant",
+      "reference_image": "assets/characters/references/female/f-15-assistant.png",
+      "source_image": "female/f-15-assistant.png",
+      "size": [
+        90,
+        199
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-15.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-16",
+      "name": "Finance 16",
+      "gender": "female",
+      "role": "finance",
+      "reference_image": "assets/characters/references/female/f-16-finance.png",
+      "source_image": "female/f-16-finance.png",
+      "size": [
+        92,
+        204
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-16.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-17",
+      "name": "Team Lead 17",
+      "gender": "female",
+      "role": "team-lead",
+      "reference_image": "assets/characters/references/female/f-17-team-lead.png",
+      "source_image": "female/f-17-team-lead.png",
+      "size": [
+        85,
+        200
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-17.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-18",
+      "name": "Researcher 18",
+      "gender": "female",
+      "role": "researcher",
+      "reference_image": "assets/characters/references/female/f-18-researcher.png",
+      "source_image": "female/f-18-researcher.png",
+      "size": [
+        92,
+        199
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-18.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
+    },
+    {
+      "id": "f-19",
+      "name": "Operations 19",
+      "gender": "female",
+      "role": "operations",
+      "reference_image": "assets/characters/references/female/f-19-operations.png",
+      "source_image": "female/f-19-operations.png",
+      "size": [
+        89,
+        199
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-19.glb",
+        "status": "pending_conversion"
+      },
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     },
     {
       "id": "f-20",
+      "name": "Support 20",
       "gender": "female",
-      "role": "analyst",
-      "variant": 20,
-      "pose": "holding-notes",
-      "asset": "assets/characters/female/f-20-analyst.png",
-      "format": "png",
-      "transparent": true,
-      "sourceCell": {
-        "row": 5,
-        "column": 8
+      "role": "support",
+      "reference_image": "assets/characters/references/female/f-20-support.png",
+      "source_image": "female/f-20-support.png",
+      "size": [
+        106,
+        201
+      ],
+      "model": {
+        "path": "assets/characters/models/female/f-20.glb",
+        "status": "pending_conversion"
       },
-      "alt": "Faceless isometric chibi female analyst office agent"
+      "animations": {
+        "idle": {
+          "clip": "Idle_Loop",
+          "folder": "animations/idle"
+        },
+        "walking": {
+          "clip": "Walk_Loop",
+          "folder": "animations/walking"
+        },
+        "working": {
+          "clip": "Sitting_Idle_Loop",
+          "folder": "animations/working"
+        },
+        "talking": {
+          "clip": "Idle_Talking_Loop",
+          "folder": "animations/talking"
+        }
+      }
     }
   ]
 }

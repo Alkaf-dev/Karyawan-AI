@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { buildHair, mergeBlobs, type HairBlob } from "./office-hair";
+import { HAIR_STYLES } from "./office-hair-shapes";
 import { FEMALE_HAIR, MALE_HAIR, type CharacterLook, type HairStyle } from "@/lib/office-character-looks";
 import type { OfficeObject, OfficeRoom } from "@/lib/office-types";
 
@@ -646,6 +648,8 @@ export type PersonRig = {
   props: THREE.Object3D[];
   /** Whether the right hand holds something (tablet, phone, coffee...). */
   holding: boolean;
+  /** Whether the left hand carries a briefcase (kept down while standing). */
+  carryLeft: boolean;
   hit: THREE.Mesh;
   ring: THREE.Mesh;
 };
@@ -719,64 +723,37 @@ function torsoGeometry() {
 }
 
 
-const unitBlob = new THREE.SphereGeometry(1, 14, 10);
-
-type Blob = [x: number, y: number, z: number, sx: number, sy: number, sz: number, rx?: number, rz?: number];
-
-function mergeBlobs(blobs: Blob[]) {
-  const pieces = blobs.map(([x, y, z, sx, sy, sz, rx = 0, rz = 0]) => {
-    const g = unitBlob.clone();
-    g.applyMatrix4(
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(x, y, z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)),
-        new THREE.Vector3(sx, sy, sz),
-      ),
-    );
-    return g;
-  });
-  const merged = mergeGeometries(pieces, false)!;
-  for (const piece of pieces) piece.dispose();
-  return merged;
-}
-
 /**
- * Chibi hair as one merged mesh, after the character library: tousled short hair for the men,
- * long wavy hair or a ponytail for the women. All styles share a cap, a back shell and a heavy
- * side-swept fringe over the (faceless) forehead. `seed` varies the tousle.
+ * Chibi hair as one merged mesh, after the character library: a neat full cut for the men, long
+ * straight hair or a ponytail for the women. All styles share a cap, a back shell and a heavy
+ * side-swept fringe over the (faceless) forehead. `seed` picks the side of the sweep.
  */
-function hairGeometry(style: Exclude<HairStyle, "hijab">, seed: number) {
-  const jitter = (i: number) => (((seed >> (i % 16)) & 7) - 3.5) * 0.004;
+function hairGeometry(style: Exclude<HairStyle, "hijab">, seed: number, characterId?: string) {
+  const shaped = characterId ? HAIR_STYLES[characterId] : undefined;
+  if (shaped) return buildHair(shaped);
   const side = seed % 2 ? 1 : -1;
-  const blobs: Blob[] = [
+  const blobs: HairBlob[] = [
     [0, 0.03, -0.01, 0.214, 0.198, 0.208],
     [0, -0.03, -0.045, 0.207, 0.19, 0.175],
-    // fringe over the forehead, swept to one side
-    [-0.085 * side, 0.085, 0.158, 0.075, 0.075, 0.042, 0.45, 0.4 * side],
-    [0.0, 0.095, 0.168, 0.07, 0.075, 0.04, 0.45, 0.25 * side],
-    [0.085 * side, 0.105, 0.155, 0.06, 0.065, 0.04, 0.45, -0.1 * side],
+    // heavy fringe swept to one side, covering the top of the (faceless) forehead
+    [-0.03 * side, 0.105, 0.15, 0.165, 0.085, 0.07, 0.55, 0.32 * side],
+    [0.12 * side, 0.075, 0.135, 0.075, 0.095, 0.06, 0.4, -0.25 * side],
+    [-0.15 * side, 0.03, 0.12, 0.06, 0.1, 0.06, 0.2, 0.35 * side],
   ];
   if (style === "messy") {
-    const crown: [number, number, number][] = [
-      [-0.09, 0.15, 0.06],
-      [0.08, 0.155, 0.05],
-      [0.0, 0.175, -0.02],
-      [-0.13, 0.09, -0.05],
-      [0.13, 0.095, -0.06],
-      [-0.05, 0.12, -0.13],
-      [0.07, 0.115, -0.13],
-      [0.0, 0.03, -0.17],
-    ];
-    crown.forEach(([x, y, z], i) => blobs.push([x + jitter(i), y + jitter(i + 3), z, 0.06, 0.05, 0.06, jitter(i + 5) * 20, jitter(i + 7) * 20]));
-    blobs.push([-0.185, 0.01, 0.03, 0.035, 0.08, 0.06, 0, 0.1], [0.185, 0.01, 0.03, 0.035, 0.08, 0.06, 0, -0.1]);
+    // neat, full men's cut: a smooth rounded crown with a little lift, and full sides
+    blobs.push([0, 0.1, -0.025, 0.228, 0.15, 0.225]);
+    blobs.push([-0.195, 0.01, 0.0, 0.055, 0.11, 0.1, 0, 0.1], [0.195, 0.01, 0.0, 0.055, 0.11, 0.1, 0, -0.1]);
+    blobs.push([0, -0.04, -0.16, 0.17, 0.11, 0.08]);
+    // one soft lift at the crown, swept to the fringe side
+    blobs.push([0.03 * side, 0.2, -0.04, 0.15, 0.07, 0.16, -0.2, -0.15 * side]);
   } else if (style === "long") {
-    // soft volume on the crown, then waves falling down the back and over both shoulders
-    blobs.push([-0.12, 0.1, 0.02, 0.09, 0.08, 0.1], [0.12, 0.1, 0.02, 0.09, 0.08, 0.1]);
-    for (let i = 0; i < 5; i += 1) {
-      const y = -0.04 - i * 0.085;
-      const wave = (i % 2 ? 1 : -1) * 0.018;
-      blobs.push([wave, y, -0.13 - i * 0.008, 0.17 - i * 0.008, 0.07, 0.085]);
-      for (const sx of [-1, 1]) blobs.push([sx * (0.18 + (i % 2) * 0.012), y + 0.02, -0.01 + i * 0.012, 0.06, 0.075, 0.07]);
+    // long straight hair: a smooth crown, a sheet down the back and a curtain over each shoulder
+    blobs.push([0, 0.1, -0.025, 0.232, 0.155, 0.228]);
+    blobs.push([0, -0.2, -0.12, 0.215, 0.3, 0.11]);
+    for (const sx of [-1, 1]) {
+      blobs.push([sx * 0.195, -0.12, 0.0, 0.06, 0.24, 0.1, 0, sx * 0.05]);
+      blobs.push([sx * 0.21, -0.37, 0.0, 0.055, 0.07, 0.085, 0, sx * 0.1]);
     }
   } else {
     // ponytail: hair gathered at the back of the crown, a hair tie, a wavy tail
@@ -791,14 +768,11 @@ function hairGeometry(style: Exclude<HairStyle, "hijab">, seed: number) {
   return mergeBlobs(blobs);
 }
 
-/** Hijab: a smooth hood over the head, the face left open in front. */
+/** Hijab, kept simple: one smooth rounded hood over the head, the face left open in front. */
 function hijabGeometry() {
   return mergeBlobs([
-    [0, 0.02, -0.01, 0.228, 0.23, 0.225],
-    [0, 0.17, -0.02, 0.17, 0.08, 0.18],
-    [-0.16, -0.12, 0.02, 0.1, 0.13, 0.13],
-    [0.16, -0.12, 0.02, 0.1, 0.13, 0.13],
-    [0, -0.12, -0.12, 0.17, 0.14, 0.1],
+    [0, 0.03, -0.015, 0.24, 0.24, 0.235],
+    [0, -0.1, -0.04, 0.215, 0.17, 0.2],
   ]);
 }
 
@@ -828,14 +802,14 @@ const personGeometries = {
   skirt: new THREE.CylinderGeometry(0.15, 0.2, 0.24, 20, 1),
   longSkirt: new THREE.CylinderGeometry(0.15, 0.22, 0.38, 20, 1),
   coatTail: new THREE.CylinderGeometry(0.155, 0.2, 0.26, 20, 1, true),
-  drape: new THREE.CylinderGeometry(0.12, 0.215, 0.22, 20, 1),
+  drape: new THREE.CylinderGeometry(0.15, 0.235, 0.27, 24, 1),
   strap: new THREE.BoxGeometry(0.014, 0.17, 0.006),
   badge: new RoundedBoxGeometry(0.075, 0.095, 0.012, 2, 0.008),
   badgeFace: new THREE.PlaneGeometry(0.052, 0.06),
   badgeIcon: new THREE.CircleGeometry(0.012, 12),
   lens: new THREE.TorusGeometry(0.04, 0.008, 6, 20),
   bridge: new THREE.CylinderGeometry(0.005, 0.005, 0.04, 6),
-  headband: new THREE.TorusGeometry(0.218, 0.017, 8, 28, Math.PI),
+  headband: new THREE.TorusGeometry(0.262, 0.02, 8, 28, Math.PI),
   earCup: new THREE.CylinderGeometry(0.062, 0.062, 0.045, 18),
   beret: new THREE.SphereGeometry(1, 22, 12),
   backpack: new RoundedBoxGeometry(0.25, 0.27, 0.11, 3, 0.04),
@@ -857,10 +831,10 @@ const personGeometries = {
 const SKIN_TONE = 0xf3cfb3;
 
 /** Build an animated 3D figure from a library character's look (see office-character-looks.ts). */
-export function makePerson(look: CharacterLook, options: { female: boolean; seed: number }): PersonRig {
+export function makePerson(look: CharacterLook, options: { female: boolean; seed: number; characterId?: string }): PersonRig {
   const { seed } = options;
   const skin = SKIN_TONE;
-  const hairColor = options.female ? FEMALE_HAIR : MALE_HAIR;
+  const hairColor = look.hairColor ?? (options.female ? FEMALE_HAIR : MALE_HAIR);
   const outer = look.top !== "shirt";
   const inner = look.inner ?? 0xf6f7f9;
   const sleeveColor = look.top === "vest" ? inner : look.topColor;
@@ -1012,7 +986,9 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
 
   // big round faceless head
   const head = new THREE.Group();
-  head.position.y = 0.5;
+  // library proportions: the head is close to half the height
+  head.position.y = 0.55;
+  head.scale.setScalar(1.28);
   spine.add(head);
   const skull = part(personGeometries.head, skin);
   skull.scale.set(1.04, 0.97, 1);
@@ -1026,7 +1002,7 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
     face.position.set(0, -0.01, 0.178);
     head.add(face);
     const drape = part(personGeometries.drape, cloth);
-    drape.position.set(0, 0.2, -0.005);
+    drape.position.set(0, 0.19, 0.0);
     drape.scale.z = 0.82;
     spine.add(drape);
   } else {
@@ -1036,7 +1012,7 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
       ear.scale.set(0.55, 1, 0.8);
       head.add(ear);
     }
-    head.add(part(hairGeometry(look.hair, seed), hairColor));
+    head.add(part(hairGeometry(look.hair, seed, options.characterId), hairColor));
   }
   if (look.glasses) {
     const frame = toon(0x23262b);
@@ -1057,14 +1033,14 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
     for (const side of [-1, 1]) {
       const cup = part(personGeometries.earCup, look.headphones);
       cup.rotation.z = Math.PI / 2;
-      cup.position.set(side * 0.215, -0.01, 0.0);
+      cup.position.set(side * 0.255, -0.01, 0.02);
       head.add(cup);
     }
   }
   if (look.beret !== undefined) {
     const beret = part(personGeometries.beret, look.beret);
-    beret.scale.set(0.2, 0.075, 0.2);
-    beret.position.set(0.02, 0.185, -0.01);
+    beret.scale.set(0.235, 0.085, 0.235);
+    beret.position.set(0.02, 0.225, -0.02);
     beret.rotation.z = -0.22;
     head.add(beret);
   }
@@ -1158,6 +1134,7 @@ export function makePerson(look: CharacterLook, options: { female: boolean; seed
     skirt,
     props,
     holding: Boolean(look.item),
+    carryLeft: look.carry === "briefcase",
     hit,
     ring,
   };

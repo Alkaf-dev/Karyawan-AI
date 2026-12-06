@@ -1,81 +1,93 @@
-// Character Asset Library for the virtual office: a typed view over `src/data/office-characters.json`
-// (the canonical registry, see docs/office-characters/). Presentation only: which character an
-// employee wears never affects what the AI agent behind it can do.
-import manifest from "@/data/office-characters.json";
+// Character Asset Library for the virtual office: a typed registry over
+// `src/data/office-characters.json` (written by tools/office-characters/import_references.py).
+// Presentation only: which character an employee wears never changes what the AI agent behind
+// it can do, and placing a character never creates or activates an agent.
+import registry from "@/data/office-characters.json";
 import type { OfficeEmployee } from "@/lib/office-types";
 
 export type CharacterGender = "male" | "female";
 export type CharacterRole =
   | "manager"
+  | "executive"
+  | "team-lead"
   | "developer"
+  | "analyst"
   | "researcher"
-  | "marketing"
   | "finance"
   | "assistant"
-  | "hr"
-  | "operations"
-  | "designer"
-  | "analyst";
+  | "support"
+  | "operations";
+
+export type ModelStatus = "ready" | "pending_conversion";
+export type AnimationSlot = "idle" | "walking" | "working" | "talking";
 
 export type OfficeCharacterEntry = {
   id: string;
+  name: string;
   gender: CharacterGender;
   role: CharacterRole;
-  variant: number;
-  pose: string;
-  /** Path relative to `public/`; served at `/${asset}`. */
-  asset: string;
-  format: string;
-  transparent: boolean;
-  sourceCell: { row: number; column: number };
-  alt: string;
+  /** Transparent reference PNG, relative to `public/`. */
+  reference_image: string;
+  /** Path of the original image inside the delivered library folder. */
+  source_image: string;
+  size: [number, number];
+  model: { path: string; status: ModelStatus };
+  animations: Record<AnimationSlot, { clip: string; folder: string }>;
 };
 
-export const CHARACTERS: readonly OfficeCharacterEntry[] = manifest.characters as OfficeCharacterEntry[];
+export const CHARACTERS: readonly OfficeCharacterEntry[] = registry.characters as OfficeCharacterEntry[];
 
 export const CHARACTER_GENDERS: readonly CharacterGender[] = ["male", "female"];
-export const CHARACTER_ROLES: readonly CharacterRole[] = [
-  "manager",
-  "developer",
-  "researcher",
-  "marketing",
-  "finance",
-  "assistant",
-  "hr",
-  "operations",
-  "designer",
-  "analyst",
-];
-
-export const GENDER_LABELS: Record<CharacterGender, string> = { male: "Pria", female: "Wanita" };
+export const GENDER_LABELS: Record<CharacterGender, string> = { male: "Male", female: "Female" };
 export const ROLE_LABELS: Record<CharacterRole, string> = {
   manager: "Manager",
+  executive: "Executive",
+  "team-lead": "Team Lead",
   developer: "Developer",
+  analyst: "Analyst",
   researcher: "Researcher",
-  marketing: "Marketing",
   finance: "Finance",
   assistant: "Assistant",
-  hr: "HR",
+  support: "Support",
   operations: "Operations",
-  designer: "Designer",
-  analyst: "Analyst",
 };
+
+/** Library panel categories. A category with no characters yet stays listed but empty. */
+export type CharacterCategory = { key: string; label: string; roles: readonly CharacterRole[] };
+export const CHARACTER_CATEGORIES: readonly CharacterCategory[] = [
+  { key: "managers", label: "Managers", roles: ["manager", "executive", "team-lead"] },
+  { key: "developers", label: "Developers", roles: ["developer"] },
+  { key: "researchers", label: "Researchers", roles: ["researcher", "analyst"] },
+  { key: "marketing", label: "Marketing", roles: [] },
+  { key: "finance", label: "Finance", roles: ["finance"] },
+  { key: "assistants", label: "Assistants", roles: ["assistant", "support"] },
+  { key: "operations", label: "Operations", roles: ["operations"] },
+];
 
 const byId = new Map(CHARACTERS.map((character) => [character.id, character]));
 
+/** A character by its library id (`m-01`, `f-01`, ...), or null for an unknown id. */
 export function getCharacter(id: string | null | undefined) {
   return id ? (byId.get(id) ?? null) : null;
 }
 
-/** Public URL of a character's PNG, straight from its manifest `asset` field. */
-export function characterSrc(character: OfficeCharacterEntry) {
-  return `/${character.asset}`;
+/** Public URL of the character's reference PNG. */
+export function characterReferenceSrc(character: OfficeCharacterEntry) {
+  return `/${character.reference_image}`;
 }
 
-/** Characters matching the filters, in stable id order. Roles are not unique: expect several. */
-export function filterCharacters(filters: { gender?: CharacterGender | null; role?: CharacterRole | null } = {}) {
+/** Public URL of the character's GLB, or null while it is pending conversion. */
+export function characterModelUrl(character: OfficeCharacterEntry) {
+  return character.model.status === "ready" ? `/${character.model.path}` : null;
+}
+
+export function filterCharacters(filters: { gender?: CharacterGender | null; category?: string | null; role?: CharacterRole | null } = {}) {
+  const category = filters.category ? CHARACTER_CATEGORIES.find((item) => item.key === filters.category) : null;
   return CHARACTERS.filter(
-    (character) => (!filters.gender || character.gender === filters.gender) && (!filters.role || character.role === filters.role),
+    (character) =>
+      (!filters.gender || character.gender === filters.gender) &&
+      (!filters.role || character.role === filters.role) &&
+      (!category || category.roles.includes(character.role)),
   )
     .slice()
     .sort((a, b) => a.id.localeCompare(b.id));
@@ -93,23 +105,21 @@ function hash(value: string) {
 }
 
 /**
- * Visual role for an office employee. This maps job titles to the library's ten looks only;
- * it is not a permission or capability mapping.
+ * Library role that best fits an office employee's job. Visual only: it picks a look, not a
+ * permission or capability.
  */
 export function characterRoleFor(employee: Pick<OfficeEmployee, "role_key" | "department_key">): CharacterRole {
   const key = employee.role_key.toLowerCase();
   const department = employee.department_key.toLowerCase();
-  if (key === "ceo" || key === "coo" || key.endsWith("_director")) return "manager";
-  if (department === "social_media") return "marketing";
-  if (key.includes("designer") || key.startsWith("video_") || key.includes("voiceover") || key.includes("subtitle")) return "designer";
-  if (key.includes("analyst") || key.includes("optimizer")) return "analyst";
-  if (key.includes("researcher") || key.includes("fact_checker")) return "researcher";
-  if (department === "finance" || key.includes("budget") || key.includes("financial")) return "finance";
-  if (key.includes("qa") || key.includes("seo") || key.includes("developer") || key.includes("engineer")) return "developer";
-  if (key.includes("reviewer") || key.includes("operations")) return "operations";
-  if (key.includes("strategist") || key.includes("brand") || key.includes("marketing")) return "marketing";
-  if (key.includes("recruit") || key.includes("people") || key.includes("hr")) return "hr";
+  if (key === "ceo" || key === "coo" || key.endsWith("_director")) return "executive";
+  if (key.includes("lead") || key.includes("head")) return "team-lead";
   if (key.includes("manager")) return "manager";
+  if (department === "finance" || key.includes("budget") || key.includes("financial") || key.includes("expense")) return "finance";
+  if (key.includes("researcher") || key.includes("fact_checker")) return "researcher";
+  if (key.includes("analyst") || key.includes("optimizer") || key.includes("seo")) return "analyst";
+  if (key.includes("developer") || key.includes("engineer") || key.includes("designer") || key.startsWith("video_") || key.includes("editor")) return "developer";
+  if (key.includes("qa") || key.includes("reviewer") || key.includes("operations")) return "operations";
+  if (department === "social_media" || key.includes("support") || key.includes("community")) return "support";
   return "assistant";
 }
 
@@ -131,4 +141,75 @@ export function characterFor(employee: Pick<OfficeEmployee, "id" | "role_key" | 
 /** True when the employee has an explicit choice rather than the automatic one. */
 export function hasChosenCharacter(employee: Pick<OfficeEmployee, "appearance">) {
   return Boolean(getCharacter(employee.appearance?.sprite_key));
+}
+
+// ---------------------------------------------------------------- activities
+
+export type CharacterActivity =
+  | "idle"
+  | "sitting"
+  | "working"
+  | "typing"
+  | "walking"
+  | "talking"
+  | "presenting"
+  | "reading"
+  | "meeting";
+
+export const ACTIVITY_LABELS: Record<CharacterActivity, string> = {
+  idle: "Santai",
+  sitting: "Duduk",
+  working: "Bekerja",
+  typing: "Mengetik",
+  walking: "Berjalan",
+  talking: "Berbicara",
+  presenting: "Presentasi",
+  reading: "Membaca",
+  meeting: "Rapat",
+};
+
+const TYPING_STATES = new Set(["WRITING", "DEVELOPING", "POSTING", "EDITING", "VIDEO_EDITING"]);
+const READING_STATES = new Set(["RESEARCHING", "REVIEWING", "WAITING_APPROVAL"]);
+
+/** Activity shown for an employee's live work state and where their figure is. */
+export function activityForState(state: string | null | undefined, place: { seated: boolean; moving: boolean }): CharacterActivity {
+  if (place.moving) return "walking";
+  const value = (state ?? "IDLE").toUpperCase();
+  if (value === "IN_MEETING") return "meeting";
+  if (value === "COLLABORATING") return "talking";
+  // no state is called presenting yet: recording (in the studio) is the closest, standing up
+  if (value === "PRESENTING" || value === "RECORDING") return place.seated ? "talking" : "presenting";
+  if (TYPING_STATES.has(value)) return place.seated ? "typing" : "working";
+  if (READING_STATES.has(value)) return "reading";
+  if (value === "IDLE" || value === "PAUSED") return place.seated ? "sitting" : "idle";
+  return place.seated ? "working" : "idle";
+}
+
+// ---------------------------------------------------------------- runtime view
+
+/** A library character as it lives in the office: identity from the registry, state from the office. */
+export type CharacterInstance = {
+  character: OfficeCharacterEntry;
+  modelUrl: string | null;
+  agentId: string | null;
+  employeeId: string | null;
+  roomId: string | null;
+  workstationId: string | null;
+  activity: CharacterActivity;
+  /** "working" while the agent is active, "paused" when paused, "unassigned" for a placed character without an agent. */
+  availability: "working" | "paused" | "unassigned";
+};
+
+export function characterInstanceFor(employee: OfficeEmployee, place: { seated: boolean; moving: boolean } = { seated: false, moving: false }): CharacterInstance {
+  const character = characterFor(employee);
+  return {
+    character,
+    modelUrl: characterModelUrl(character),
+    agentId: employee.agent_id ?? null,
+    employeeId: employee.id,
+    roomId: employee.room_id ?? null,
+    workstationId: employee.workstation_id ?? null,
+    activity: activityForState(employee.state?.state, place),
+    availability: !employee.agent_id ? "unassigned" : employee.agent_status === "paused" ? "paused" : "working",
+  };
 }
