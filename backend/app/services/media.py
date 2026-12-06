@@ -89,6 +89,9 @@ def join_mp3_parts(parts: list[bytes]) -> bytes:
 IMAGE_PRICES: dict[str, dict[str, Decimal]] = {
     "gpt-image-1": {"low": Decimal("0.016"), "medium": Decimal("0.063"), "high": Decimal("0.25")},
     "gpt-image-1-mini": {"low": Decimal("0.006"), "medium": Decimal("0.015"), "high": Decimal("0.052")},
+    # gpt-image-2.5 flare/sunburst bill the same token rates; rounded up from third-party per-image estimates.
+    "gpt-image-2.5-flare": {"low": Decimal("0.007"), "medium": Decimal("0.016"), "high": Decimal("0.06")},
+    "gpt-image-2.5-sunburst": {"low": Decimal("0.007"), "medium": Decimal("0.016"), "high": Decimal("0.06")},
 }
 
 
