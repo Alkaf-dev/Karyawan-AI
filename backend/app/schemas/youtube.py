@@ -88,3 +88,21 @@ class UploadResult(BaseModel):
     status: str
     results: list[dict]
     note: str
+
+
+class VideoUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=5000)
+    tags: list[str] | None = None
+    privacy: str | None = Field(default=None, pattern="^(private|unlisted|public)$")
+    publish_at: datetime | None = None
+
+
+class PlaylistAddRequest(BaseModel):
+    playlist_title: str = Field(min_length=2, max_length=150)
+    description: str = Field(default="", max_length=5000)
+
+
+class ChannelProfileRequest(BaseModel):
+    description: str | None = Field(default=None, max_length=1000)
+    keywords: str | None = Field(default=None, max_length=500)

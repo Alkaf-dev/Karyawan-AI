@@ -16,11 +16,14 @@ from app.models.youtube import (
 )
 from app.schemas.youtube import (
     ChannelOut,
+    ChannelProfileRequest,
     MonetizationStatusOut,
+    PlaylistAddRequest,
     UploadFromProjectRequest,
     UploadResult,
     VideoAnalyticsOut,
     VideoOut,
+    VideoUpdateRequest,
 )
 from app.services.audit import record_audit
 from app.services.youtube import YouTubeService, YPP_REFERENCE
@@ -184,3 +187,60 @@ def upload_from_project(
             "requires approval, an approval request is created instead of uploading."
         ),
     )
+
+
+def _video(db, user, video_id: uuid.UUID, minimum_role: str = "manager") -> YouTubeVideo:
+    video = db.get(YouTubeVideo, video_id)
+    if not video:
+        raise NotFoundError("YouTube video not found")
+    require_business_access(db, user, video.business_id, minimum_role=minimum_role)
+    return video
+
+
+@router.patch("/youtube/videos/{video_id}", response_model=VideoOut)
+def update_video(video_id: uuid.UUID, payload: VideoUpdateRequest, db: DB, user: CurrentUser):
+    """Edit title/description/tags and/or change visibility (public, unlisted, private, scheduled)."""
+    video = _video(db, user, video_id)
+    service = YouTubeService(db)
+    if payload.title is not None or payload.description is not None or payload.tags is not None:
+        video = service.update_video_metadata(
+            video, title=payload.title, description=payload.description, tags=payload.tags
+        )
+    if payload.privacy is not None or payload.publish_at is not None:
+        video = service.set_video_privacy(video, payload.privacy or "private", payload.publish_at)
+    record_audit(
+        db,
+        action="youtube.video_updated",
+        user_id=user.id,
+        business_id=video.business_id,
+        entity_type="youtube_video",
+        entity_id=video.video_id,
+        details=payload.model_dump(mode="json", exclude_none=True, exclude={"description"}),
+        commit=True,
+    )
+    return video
+
+
+@router.post("/youtube/videos/{video_id}/playlist")
+def add_video_to_playlist(video_id: uuid.UUID, payload: PlaylistAddRequest, db: DB, user: CurrentUser):
+    video = _video(db, user, video_id)
+    return YouTubeService(db).add_video_to_playlist(video, payload.playlist_title, payload.description)
+
+
+@router.patch("/youtube/channels/{channel_id}/profile")
+def update_channel_profile(channel_id: uuid.UUID, payload: ChannelProfileRequest, db: DB, user: CurrentUser):
+    channel = _channel(db, user, channel_id, minimum_role="admin")
+    result = YouTubeService(db).update_channel_profile(
+        channel, description=payload.description, keywords=payload.keywords
+    )
+    record_audit(
+        db,
+        action="youtube.channel_profile_updated",
+        user_id=user.id,
+        business_id=channel.business_id,
+        entity_type="youtube_channel",
+        entity_id=channel.channel_id,
+        details={"description": payload.description is not None, "keywords": payload.keywords is not None},
+        commit=True,
+    )
+    return result

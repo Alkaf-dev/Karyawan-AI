@@ -206,6 +206,37 @@ class SocialService:
             raise PlatformCapabilityError(f"Unknown platform '{platform_key}'")
         return platform.id
 
+    PORTABLE_ACCOUNT_SETTINGS = ("default_privacy", "category_id", "language", "default_playlist")
+
+    def _adopt_previous_accounts(self, account: SocialAccount, external_id: str) -> dict:
+        """On reconnect, move unpublished posts and owner settings from older authorizations to this one."""
+        carried: dict = {}
+        older = self.db.scalars(
+            select(SocialAccount).where(
+                SocialAccount.business_id == account.business_id,
+                SocialAccount.platform_key == account.platform_key,
+                SocialAccount.external_id == external_id,
+                SocialAccount.id != account.id,
+            )
+        ).all()
+        for previous in older:
+            for key in self.PORTABLE_ACCOUNT_SETTINGS:
+                if key in (previous.meta or {}):
+                    carried[key] = previous.meta[key]
+            for target in self.db.scalars(
+                select(SocialPostPlatform).where(
+                    SocialPostPlatform.social_account_id == previous.id,
+                    SocialPostPlatform.status.in_(["pending", "pending_approval", "failed"]),
+                )
+            ):
+                target.social_account_id = account.id
+                self.db.add(target)
+            if previous.status != "disconnected":
+                previous.status = "disconnected"
+                previous.error_note = "Replaced by a newer authorization of the same account."
+                self.db.add(previous)
+        return carried
+
     def handle_callback(self, platform_key: str, code: str, state: str) -> SocialAccount:
         payload = verify_oauth_state(state)
         if payload.get("platform") != platform_key:
@@ -261,6 +292,8 @@ class SocialService:
                         channel_id=channel["channel_id"],
                     )
                     self.db.add(existing)
+                existing.social_account_id = account.id  # a reconnect replaces the old authorization
+                meta.update(self._adopt_previous_accounts(account, channel["channel_id"]))
                 existing.title = channel["title"]
                 existing.description = channel["description"]
                 existing.custom_url = channel["custom_url"]
@@ -620,6 +653,13 @@ class SocialService:
                     extra["thumbnail"] = self._upload_project_thumbnail(
                         adapter, access_token, external_id, post.content_project_id
                     )
+                playlist_title = (account.meta or {}).get("default_playlist")
+                if external_id and playlist_title:
+                    try:
+                        playlist_id = adapter.find_or_create_playlist(access_token, playlist_title)
+                        extra["playlist"] = adapter.add_to_playlist(access_token, playlist_id, external_id)
+                    except Exception as exc:  # needs the manage scope; never fail the upload over it
+                        extra["playlist"] = f"failed: {str(exc)[:300]}"
                 channel = self.db.scalar(
                     select(YouTubeChannel).where(YouTubeChannel.social_account_id == account.id)
                 )

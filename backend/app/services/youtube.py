@@ -7,7 +7,12 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import IntegrationNotConfiguredError, NotFoundError, ProviderNotConfiguredError
+from app.core.errors import (
+    IntegrationNotConfiguredError,
+    NotFoundError,
+    ProviderNotConfiguredError,
+    ValidationError,
+)
 from app.integrations.base import get_access_token, get_refresh_token
 from app.integrations.youtube import YouTubeAdapter
 from app.models.agent import AgentExecutionLog
@@ -72,6 +77,80 @@ class YouTubeService:
         if account.status != "connected":
             raise IntegrationNotConfiguredError("YouTube account is not connected.")
         return get_access_token(self.db, account)
+
+    # ------------------------------------------------------------ channel management
+    def _manage_token(self, account: SocialAccount) -> str:
+        from app.integrations.youtube import MANAGE_SCOPE
+
+        if MANAGE_SCOPE not in (account.scopes or []):
+            raise IntegrationNotConfiguredError(
+                "YouTube was connected without the 'manage' permission. Disconnect and connect YouTube again "
+                "in Social Channels to let AI employees edit videos, playlists and the channel profile.",
+                details={"status": "reconnect_required", "missing_scope": MANAGE_SCOPE},
+            )
+        return self._token(account)
+
+    def _video_account(self, video: YouTubeVideo) -> tuple[YouTubeChannel, SocialAccount]:
+        channel = self.db.get(YouTubeChannel, video.channel_id)
+        if not channel:
+            raise NotFoundError("YouTube channel for this video was not found")
+        return channel, self._account_for_channel(channel)
+
+    def update_video_metadata(
+        self,
+        video: YouTubeVideo,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
+    ) -> YouTubeVideo:
+        _, account = self._video_account(video)
+        token = self._manage_token(account)
+        self.adapter.update_video(token, video.video_id, title=title, description=description, tags=tags)
+        if title is not None:
+            video.title = title[:300]
+        if description is not None:
+            video.description = description
+        if tags is not None:
+            video.tags = tags
+        self.db.add(video)
+        self.db.commit()
+        self.db.refresh(video)
+        return video
+
+    def set_video_privacy(
+        self, video: YouTubeVideo, privacy: str, publish_at: datetime | None = None
+    ) -> YouTubeVideo:
+        if privacy not in {"public", "unlisted", "private"}:
+            raise ValidationError("privacy must be public, unlisted or private")
+        _, account = self._video_account(video)
+        token = self._manage_token(account)
+        self.adapter.set_video_status(token, video.video_id, privacy=privacy, publish_at=publish_at)
+        video.privacy = "private" if publish_at else privacy
+        video.publish_at = publish_at
+        video.status = "scheduled" if publish_at else ("published" if privacy == "public" else video.status)
+        self.db.add(video)
+        self.db.commit()
+        self.db.refresh(video)
+        return video
+
+    def add_video_to_playlist(self, video: YouTubeVideo, playlist_title: str, description: str = "") -> dict:
+        _, account = self._video_account(video)
+        token = self._manage_token(account)
+        playlist_id = self.adapter.find_or_create_playlist(token, playlist_title, description)
+        outcome = self.adapter.add_to_playlist(token, playlist_id, video.video_id)
+        return {"playlist_id": playlist_id, "playlist_title": playlist_title, "result": outcome}
+
+    def update_channel_profile(
+        self, channel: YouTubeChannel, *, description: str | None = None, keywords: str | None = None
+    ) -> dict:
+        account = self._account_for_channel(channel)
+        token = self._manage_token(account)
+        self.adapter.update_channel_profile(
+            token, channel.channel_id, description=description, keywords=keywords
+        )
+        return {"channel_id": channel.channel_id, "description_updated": description is not None,
+                "keywords_updated": keywords is not None}
 
     def sync_channel(self, account: SocialAccount) -> dict:
         token = self._token(account)

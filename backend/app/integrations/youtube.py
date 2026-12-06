@@ -12,7 +12,10 @@ from app.core.errors import ExternalServiceError, IntegrationNotConfiguredError
 from app.integrations.base import OAuthPlatform, OAuthTokens, get_access_token
 from app.models.social import SocialAccount
 
+MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube"  # edit videos, playlists and channel profile
+
 SCOPES = [
+    MANAGE_SCOPE,
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
@@ -263,25 +266,116 @@ class YouTubeAdapter(OAuthPlatform):
             raise ExternalServiceError(f"YouTube thumbnail upload failed: {response.text[:400]}")
         return response.json()
 
-    def update_video(self, access_token: str, video_id: str, **fields) -> dict:
-        part_map = {"title": "snippet.title", "description": "snippet.description", "tags": "snippet.tags", "category_id": "snippet.categoryId"}
-        snippet: dict = {}
-        for key, value in fields.items():
-            if key in part_map and value is not None:
-                snippet[key] = value
-        if not snippet:
-            raise ExternalServiceError("No supported metadata fields supplied")
-        body = {"id": video_id, "snippet": snippet}
+    # ------------------------------------------------------------ channel management
+    # These calls need the full "youtube" scope (MANAGE_SCOPE); upload/readonly scopes are not enough.
+    def _api(self, method: str, path: str, access_token: str, *, params: dict, body: dict | None = None) -> dict:
         with httpx.Client(timeout=60) as client:
-            response = client.put(
-                "https://www.googleapis.com/youtube/v3/videos",
-                params={"part": "snippet"},
+            response = client.request(
+                method,
+                f"https://www.googleapis.com/youtube/v3/{path}",
+                params=params,
                 headers={"Authorization": f"Bearer {access_token}"},
                 json=body,
             )
         if response.status_code >= 400:
-            raise ExternalServiceError(f"YouTube metadata update failed: {response.text[:400]}")
-        return response.json()
+            raise ExternalServiceError(f"YouTube API error ({path}): {response.text[:400]}")
+        return response.json() if response.content else {}
+
+    def get_video(self, access_token: str, video_id: str, parts: str = "snippet,status") -> dict:
+        items = self._api("GET", "videos", access_token, params={"part": parts, "id": video_id}).get("items") or []
+        if not items:
+            raise ExternalServiceError(f"YouTube video {video_id} was not found on the channel")
+        return items[0]
+
+    def update_video(
+        self,
+        access_token: str,
+        video_id: str,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
+        category_id: str | None = None,
+    ) -> dict:
+        """Change metadata of an uploaded video; untouched snippet fields are kept."""
+        current = self.get_video(access_token, video_id, "snippet")["snippet"]
+        snippet = {
+            "title": (title if title is not None else current.get("title", ""))[:100],
+            "description": (description if description is not None else current.get("description", ""))[:5000],
+            "tags": (tags if tags is not None else current.get("tags", []))[:500],
+            "categoryId": category_id or current.get("categoryId", "22"),
+        }
+        for keep in ("defaultLanguage", "defaultAudioLanguage"):
+            if current.get(keep):
+                snippet[keep] = current[keep]
+        return self._api("PUT", "videos", access_token, params={"part": "snippet"},
+                         body={"id": video_id, "snippet": snippet})
+
+    def set_video_status(
+        self, access_token: str, video_id: str, *, privacy: str, publish_at: datetime | None = None
+    ) -> dict:
+        """Make a video public/unlisted/private, or schedule it (private + publishAt)."""
+        current = self.get_video(access_token, video_id, "status")["status"]
+        status = {
+            "privacyStatus": "private" if publish_at else privacy,
+            "selfDeclaredMadeForKids": current.get("selfDeclaredMadeForKids", False),
+        }
+        if "containsSyntheticMedia" in current:
+            status["containsSyntheticMedia"] = current["containsSyntheticMedia"]
+        if publish_at:
+            status["publishAt"] = publish_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        return self._api("PUT", "videos", access_token, params={"part": "status"},
+                         body={"id": video_id, "status": status})
+
+    def find_or_create_playlist(
+        self, access_token: str, title: str, description: str = "", privacy: str = "public"
+    ) -> str:
+        page_token = None
+        for _ in range(5):  # up to 250 playlists
+            params = {"part": "snippet", "mine": "true", "maxResults": 50}
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._api("GET", "playlists", access_token, params=params)
+            for item in data.get("items") or []:
+                if item["snippet"]["title"].strip().lower() == title.strip().lower():
+                    return item["id"]
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
+        created = self._api(
+            "POST", "playlists", access_token, params={"part": "snippet,status"},
+            body={"snippet": {"title": title[:150], "description": description[:5000]},
+                  "status": {"privacyStatus": privacy}},
+        )
+        return created["id"]
+
+    def add_to_playlist(self, access_token: str, playlist_id: str, video_id: str) -> str:
+        """Add a video to a playlist once (no duplicates). Returns 'added' or 'already_there'."""
+        existing = self._api("GET", "playlistItems", access_token,
+                             params={"part": "contentDetails", "playlistId": playlist_id, "maxResults": 50})
+        if any(i["contentDetails"]["videoId"] == video_id for i in existing.get("items") or []):
+            return "already_there"
+        self._api("POST", "playlistItems", access_token, params={"part": "snippet"},
+                  body={"snippet": {"playlistId": playlist_id,
+                                    "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+        return "added"
+
+    def update_channel_profile(
+        self, access_token: str, channel_id: str, *, description: str | None = None, keywords: str | None = None
+    ) -> dict:
+        """Update the channel description/keywords (the channel name can only be changed in YouTube Studio)."""
+        items = self._api("GET", "channels", access_token,
+                          params={"part": "brandingSettings", "id": channel_id}).get("items") or []
+        if not items:
+            raise ExternalServiceError("YouTube channel not found")
+        branding = items[0].get("brandingSettings") or {}
+        channel = dict(branding.get("channel") or {})
+        if description is not None:
+            channel["description"] = description[:1000]
+        if keywords is not None:
+            channel["keywords"] = keywords[:500]
+        return self._api("PUT", "channels", access_token, params={"part": "brandingSettings"},
+                         body={"id": channel_id, "brandingSettings": {**branding, "channel": channel}})
 
     def video_analytics(self, access_token: str, video_id: str, start: str, end: str) -> dict:
         params = {
