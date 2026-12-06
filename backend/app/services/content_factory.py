@@ -10,7 +10,13 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, NotFoundError, ProviderNotConfiguredError, ValidationError
+from app.core.errors import (
+    AppError,
+    NotFoundError,
+    ProviderBusyError,
+    ProviderNotConfiguredError,
+    ValidationError,
+)
 from app.models.agent import AgentExecutionLog, AIAgent
 from app.models.business import Business, BusinessBrand
 from app.models.content import (
@@ -156,6 +162,8 @@ class ContentFactory:
         prompt: str,
         task_type: str,
         max_tokens: int = 3000,
+        provider: str | None = None,
+        model: str | None = None,
     ):
         agent = self._agent(business.id, role_key)
         estimate = Decimal("0.02") if task_type not in {"strategy"} else Decimal("0.05")
@@ -165,8 +173,8 @@ class ContentFactory:
         result = llm.complete(
             [{"role": "user", "content": prompt}],
             system=system,
-            provider=agent.provider if agent and agent.provider else None,
-            model=agent.model if agent and agent.model else None,
+            provider=provider or (agent.provider if agent and agent.provider else None),
+            model=model or (agent.model if agent and agent.model else None),
             json_mode=True,
             max_tokens=max_tokens,
             business_id=business.id,
@@ -787,9 +795,21 @@ class ContentFactory:
         return self.render_still_video(business, project, aspect_ratio)
 
     def plan_scene_prompts(
-        self, business: Business, project: ContentProject, sections: list[dict[str, str]], counts: list[int]
+        self,
+        business: Business,
+        project: ContentProject,
+        sections: list[dict[str, str]],
+        counts: list[int],
+        *,
+        anime: bool = False,
+        motions: int = 0,
+        strict: bool = False,
     ) -> dict[str, Any]:
-        """Ask the graphic designer for one concrete English image prompt per scene (cheap model, one call)."""
+        """Ask the graphic designer for one concrete English image prompt per scene (cheap model, one call).
+
+        `anime`: the pictures are drawn by a local anime model (Animagine XL), which reads Danbooru-style
+        tags. `motions`: also pick that many scenes to animate, with what moves in each.
+        """
         listing = "\n\n".join(
             f"SECTION {index} — {section['title'] or 'Intro'} — needs {count} image(s)\n"
             f"Editor's visual note: {section['visual'] or '(none)'}\n"
@@ -806,13 +826,40 @@ class ContentFactory:
             "and have no labels; never ask for text, letters, captions or logos. Keep one consistent art style "
             "for the whole video. Also write a thumbnail prompt: one dramatic focal subject, upper half, simple "
             "darker lower third.\n"
-            'Return JSON: {"style": "...", "thumbnail": "...", '
-            '"sections": [{"section": 0, "prompts": ["...", "..."]}]} with exactly the requested number of '
-            "prompts per section."
+            + (
+                "The pictures are drawn by an ANIME illustration model that reads Danbooru-style tags: write every "
+                "scene prompt as comma-separated English tags (at most 35), starting with the subject count "
+                "(1boy, 2girls, multiple boys, no humans), then appearance, clothing, action, setting, era "
+                "details, lighting and camera angle, e.g. '1boy, javanese warrior, gold armlet, batik sarong, "
+                "raising spear, palace gate, sunset, low angle'. Name local architecture and dress concretely (for "
+                "Java: 'candi, red brick split gate, meru tiered roof, joglo pavilion, kemben, blangkon'), because "
+                "the model otherwise draws Chinese or Japanese buildings. The style must be anime tags too "
+                "(e.g. 'anime screencap, cel shading, detailed background'). Prefer scenes whose drama does not "
+                "rest on small objects or hands.\n"
+                if anime
+                else ""
+            )
+            + (
+                f"Pick the {motions} most dramatic or atmospheric scenes to animate as 5-second clips (spread "
+                "across the video, the first scene included) and for each describe in one plain English sentence "
+                "what moves: the character's action, wind, smoke or water, and one slow camera move.\n"
+                if motions
+                else ""
+            )
+            + 'Return JSON: {"style": "...", "thumbnail": "...", '
+            '"sections": [{"section": 0, "prompts": ["...", "..."]}]'
+            + (', "motions": [{"section": 0, "index": 0, "motion": "..."}]' if motions else "")
+            + "} with exactly the requested number of prompts per section."
         )
-        fallback_style = "detailed painterly digital illustration, cinematic lighting, muted earthy palette"
-        plan: dict[str, Any] = {"style": fallback_style, "thumbnail": None, "prompts": []}
+        fallback_style = (
+            "anime screencap, cel shading, vibrant colors, detailed background"
+            if anime
+            else "detailed painterly digital illustration, cinematic lighting, muted earthy palette"
+        )
+        plan: dict[str, Any] = {"style": fallback_style, "thumbnail": None, "prompts": [], "motions": []}
         parsed: dict | None = None
+        # The configured planner (e.g. Gemini's free tier) only: no silent switch to a paid model.
+        # When it is busy or out of quota, `strict` callers get an error saying until when.
         try:
             result, _ = self._run_llm(
                 business=business,
@@ -821,11 +868,18 @@ class ContentFactory:
                 prompt=prompt,
                 task_type="visual_planning",
                 max_tokens=3000,
+                **self._visual_planner(),
             )
             data = result.try_json()
-            parsed = data if isinstance(data, dict) else None
+            parsed = data if isinstance(data, dict) and data.get("sections") else None
+        except ProviderBusyError:
+            if strict:
+                raise
+            parsed = None
         except (ProviderNotConfiguredError, AppError):
             parsed = None
+        if strict and not parsed:
+            raise ValidationError("The image prompts could not be written (unreadable reply). Try again.")
         by_section: dict[int, list[str]] = {}
         if parsed:
             plan["style"] = str(parsed.get("style") or fallback_style)[:400]
@@ -842,7 +896,48 @@ class ContentFactory:
                 base = section["visual"] or section["title"] or project.title
                 prompts.append(f"Scene for a documentary about {project.title}: {base} (part {len(prompts) + 1})")
             plan["prompts"].append(prompts)
+        if motions:
+            plan["motions"] = self._pick_motions(parsed, counts, motions)
         return plan
+
+    def _visual_planner(self) -> dict[str, str]:
+        """The configured model for image prompts, when its provider has a key (else the agent's own)."""
+        from app.core.config import settings
+        from app.services.ai import provider_is_configured
+
+        provider = settings.visual_planning_provider.strip().lower()
+        if provider and settings.visual_planning_model and provider_is_configured(self.db, provider):
+            return {"provider": provider, "model": settings.visual_planning_model}
+        return {}
+
+    @staticmethod
+    def _pick_motions(parsed: dict | None, counts: list[int], wanted: int) -> list[tuple[int, int, str]]:
+        """Scenes to animate as (section, index, motion): the planner's picks, topped up evenly."""
+        picked: list[tuple[int, int, str]] = []
+        seen: set[tuple[int, int]] = set()
+        for entry in (parsed or {}).get("motions") or []:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                section, index = int(entry.get("section")), int(entry.get("index") or 0)
+            except (TypeError, ValueError):
+                continue
+            motion = str(entry.get("motion") or "").strip()[:600]
+            if 0 <= section < len(counts) and 0 <= index < counts[section] and (section, index) not in seen and motion:
+                picked.append((section, index, motion))
+                seen.add((section, index))
+        scenes = [(i, j) for i, count in enumerate(counts) for j in range(count)]
+        wanted = min(wanted, len(scenes))
+        if len(picked) < wanted:
+            step = len(scenes) / wanted
+            for n in range(wanted):
+                spot = scenes[int(n * step)]
+                if len(picked) >= wanted:
+                    break
+                if spot not in seen:
+                    picked.append((*spot, "subtle natural movement, cloth and hair sway in the wind, slow camera push in"))
+                    seen.add(spot)
+        return picked[:wanted]
 
     def render_story_video(
         self,
@@ -852,7 +947,30 @@ class ContentFactory:
         seconds_per_image: float = 35.0,
         with_thumbnail: bool = True,
     ) -> ContentAsset:
-        """Illustrate every script section with AI images and assemble them over the narration."""
+        """Illustrate every script section with AI images and assemble them over the narration.
+
+        Pictures and clips the owner's computer already drew (local render) are used first; scenes
+        still without a picture get one from the image provider.
+        """
+        layout = self.scene_layout(project, seconds_per_image)
+        script, audio_path, duration = layout["script"], layout["audio_path"], layout["duration"]
+        sections, counts, keys = layout["sections"], layout["counts"], layout["keys"]
+        storage = get_storage()
+        existing = self._scene_assets(project, "image")
+        clips = self._scene_assets(project, "clip")
+        missing = sum(1 for row in keys for key in row if key not in existing)
+        needs_thumbnail = with_thumbnail and not self.db.scalar(
+            select(ContentAsset.id).where(
+                ContentAsset.project_id == project.id, ContentAsset.asset_type == "thumbnail"
+            ).limit(1)
+        )
+        return self._render_story(
+            business, project, aspect_ratio, script, audio_path, duration, sections, counts, keys,
+            existing, clips, missing, bool(needs_thumbnail), storage,
+        )
+
+    def scene_layout(self, project: ContentProject, seconds_per_image: float = 35.0) -> dict[str, Any]:
+        """The script's scenes: sections, pictures per section, stable scene keys and the narration."""
         script = self.db.scalar(
             select(ContentScript).where(ContentScript.project_id == project.id).order_by(ContentScript.version.desc())
         )
@@ -883,21 +1001,48 @@ class ContentFactory:
         counts = [
             images_for_seconds(duration * len(s["narration"]) / total_chars, seconds_per_image) for s in sections
         ]
-        # Re-use scene images already paid for (e.g. after a failed render) instead of generating them again.
-        existing: dict[str, ContentAsset] = {}
-        for asset in self.db.scalars(
-            select(ContentAsset).where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "image")
-        ):
-            key = (asset.meta or {}).get("scene_key")
-            if key and _local_path_from_url(storage, asset.storage_url).exists():
-                existing[key] = asset
         keys = [[f"{script.id}:{i}:{j}" for j in range(count)] for i, count in enumerate(counts)]
-        missing = sum(1 for row in keys for key in row if key not in existing)
-        needs_thumbnail = with_thumbnail and not self.db.scalar(
-            select(ContentAsset.id).where(
-                ContentAsset.project_id == project.id, ContentAsset.asset_type == "thumbnail"
-            ).limit(1)
+        return {
+            "script": script, "audio_path": audio_path, "duration": duration,
+            "sections": sections, "counts": counts, "keys": keys,
+        }
+
+    def _scene_assets(self, project: ContentProject, asset_type: str) -> dict[str, ContentAsset]:
+        """Scene pictures (or clips) on disk by scene key; ones drawn locally win over provider ones."""
+        storage = get_storage()
+        found: dict[str, ContentAsset] = {}
+        rows = self.db.scalars(
+            select(ContentAsset)
+            .where(ContentAsset.project_id == project.id, ContentAsset.asset_type == asset_type)
+            .order_by(ContentAsset.created_at)
         )
+        for asset in rows:
+            meta = asset.meta or {}
+            key = meta.get("scene_key")
+            if not key or not _local_path_from_url(storage, asset.storage_url).exists():
+                continue
+            if key in found and (found[key].meta or {}).get("local_render") and not meta.get("local_render"):
+                continue
+            found[key] = asset
+        return found
+
+    def _render_story(
+        self,
+        business: Business,
+        project: ContentProject,
+        aspect_ratio: str,
+        script: ContentScript,
+        audio_path,
+        duration: float,
+        sections: list[dict[str, str]],
+        counts: list[int],
+        keys: list[list[str]],
+        existing: dict[str, ContentAsset],
+        clips: dict[str, ContentAsset],
+        missing: int,
+        needs_thumbnail: bool,
+        storage,
+    ) -> ContentAsset:
         from app.core.config import settings
         from app.services.media import image_cost
 
@@ -961,7 +1106,12 @@ class ContentFactory:
             )
 
         timings = allocate_scene_seconds(sections, duration, counts)
-        scenes = [(path, seconds) for paths, row in zip(scene_paths, timings) for path, seconds in zip(paths, row)]
+        clip_paths = {key: _local_path_from_url(storage, asset.storage_url) for key, asset in clips.items()}
+        scenes = [
+            (path, seconds, clip_paths.get(key))
+            for paths, row, key_row in zip(scene_paths, timings, keys)
+            for path, seconds, key in zip(paths, row, key_row)
+        ]
         render_path = media.render_slideshow(scenes, audio_path, aspect_ratio=aspect_ratio)
         url, path = media.persist_render(render_path)
         current = budget.get_budget(business.id)
@@ -978,6 +1128,8 @@ class ContentFactory:
                 "duration_source": "ffprobe",
                 "scenes": len(scenes),
                 "new_images": missing,
+                "animated_scenes": sum(1 for scene in scenes if scene[2]),
+                "local_pictures": sum(1 for asset in existing.values() if (asset.meta or {}).get("local_render")),
                 "style": plan.get("style"),
                 "ai_spend_usd": str((current.ai_spent if current else Decimal("0")) - spent_before),
                 "ai_generated_visuals": True,

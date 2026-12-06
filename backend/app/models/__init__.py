@@ -56,6 +56,7 @@ from app.models.content import (
     ContentVersion,
     MediaFile,
 )
+from app.models.local_render import LocalRenderJob, RenderAgent
 from app.models.social import (
     PublishingJob,
     PublishingLog,
@@ -117,6 +118,8 @@ from app.models.office import (
 )
 
 __all__ = [
+    "LocalRenderJob",
+    "RenderAgent",
     "Base",
     "utcnow",
     "User",

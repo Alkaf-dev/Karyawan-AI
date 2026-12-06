@@ -69,3 +69,10 @@ class PlatformCapabilityError(AppError):
 class ExternalServiceError(AppError):
     status_code = 502
     code = "external_service_error"
+
+
+class ProviderBusyError(ExternalServiceError):
+    """The AI provider is overloaded or its (free) quota is used up; `details` says until when."""
+
+    status_code = 503
+    code = "provider_busy"

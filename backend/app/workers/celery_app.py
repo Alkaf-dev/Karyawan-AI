@@ -50,6 +50,10 @@ celery_app.conf.beat_schedule = {
         "task": "karyawan.billing_maintenance",
         "schedule": crontab(minute=15),
     },
+    "local-render-watchdog": {
+        "task": "karyawan.local_render_watchdog",
+        "schedule": crontab(minute="*/10"),
+    },
     "scheduled-jobs-tick": {
         "task": "karyawan.process_scheduled_jobs",
         "schedule": crontab(minute="*/10"),

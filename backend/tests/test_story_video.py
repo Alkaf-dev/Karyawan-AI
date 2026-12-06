@@ -157,7 +157,7 @@ def test_render_story_video_generates_scenes_once_and_reuses_them(client, owner_
         assert len(generated) == 4  # three scenes + one thumbnail
         assert generated[0].startswith("Misty dawn over a Javanese forest Style: oil painting.")
         assert "No text" in generated[0]
-        assert round(sum(seconds for _, seconds in rendered[0]), 2) == 91.0
+        assert round(sum(scene[1] for scene in rendered[0]), 2) == 91.0
         thumbs = db.scalars(select(ContentAsset).where(ContentAsset.project_id == project.id,
                                                        ContentAsset.asset_type == "thumbnail")).all()
         assert len(thumbs) == 1 and thumbs[0].meta["title_text"] == "Misteri Majapahit"

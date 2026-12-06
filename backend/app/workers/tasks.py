@@ -138,3 +138,26 @@ def youtube_data_retention():
         return enforce_youtube_data_retention(db)
     finally:
         db.close()
+
+
+@celery_app.task(name="karyawan.assemble_local_render")
+def assemble_local_render(project_id: str, aspect_ratio: str = "16:9"):
+    from app.services.local_render import LocalRenderService
+
+    db = SessionLocal()
+    try:
+        video = LocalRenderService(db).assemble(uuid.UUID(project_id), aspect_ratio)
+        return {"project_id": project_id, "video_asset_id": str(video.id) if video else None}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.local_render_watchdog")
+def local_render_watchdog():
+    from app.services.local_render import LocalRenderService
+
+    db = SessionLocal()
+    try:
+        return {"given_up": LocalRenderService(db).watchdog()}
+    finally:
+        db.close()

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { LocalRenderPanel } from "@/components/local-render-panel";
 import { useBusiness, useToast } from "@/components/providers";
 import {
   Badge,
@@ -808,6 +809,8 @@ export default function ContentPage() {
                   )}
                 </div>
               </section>
+
+              {workspaceId ? <LocalRenderPanel projectId={workspaceId} /> : null}
 
               <section>
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-300">

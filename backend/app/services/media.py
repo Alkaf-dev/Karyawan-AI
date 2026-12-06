@@ -392,11 +392,17 @@ class MediaService:
         width: int = 1280,
         height: int = 720,
         fps: int = 25,
+        motion: int | None = None,
+        fade_out: bool = True,
     ) -> list[str]:
-        """One still -> one short silent clip with a slow zoom/pan and soft fades."""
+        """One still -> one short silent clip with a slow zoom/pan and soft fades.
+
+        `motion` 1 (pull out) ends on the whole, unzoomed picture: an animated clip drawn from that
+        picture can follow without a visible cut (then `fade_out` is off).
+        """
         frames = max(int(round(seconds * fps)), fps)
         fade = min(0.6, frames / fps / 4)
-        motion = index % 3
+        motion = index % 3 if motion is None else motion
         if motion == 0:  # slow push in
             zoom = f"min(1+0.12*on/{frames},1.12)"
             x, y = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
@@ -411,11 +417,31 @@ class MediaService:
         vf = (
             f"scale={big_w}:{big_h}:force_original_aspect_ratio=increase,crop={big_w}:{big_h},setsar=1,"
             f"zoompan=z='{zoom}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps},"
-            f"fade=t=in:st=0:d={fade:.2f},fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f},"
-            "format=yuv420p"
+            f"fade=t=in:st=0:d={fade:.2f},"
+            + (f"fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f}," if fade_out else "")
+            + "format=yuv420p"
         )
         return [
             settings.ffmpeg_binary, "-y", "-loglevel", "error", "-i", str(image),
+            "-vf", vf, "-frames:v", str(frames), "-r", str(fps),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-threads", "2", "-an", str(output),
+        ]
+
+    @staticmethod
+    def clip_command(
+        clip: Path, seconds: float, output: Path, *, width: int = 1280, height: int = 720, fps: int = 25
+    ) -> list[str]:
+        """An animated scene clip -> the slideshow's size and frame rate, ending in a soft fade."""
+        frames = max(int(round(seconds * fps)), 1)
+        fade = min(0.6, frames / fps / 4)
+        vf = (
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,"
+            f"fps={fps},tpad=stop_mode=clone:stop_duration={seconds:.2f},"
+            f"fade=t=out:st={frames / fps - fade:.2f}:d={fade:.2f},format=yuv420p"
+        )
+        return [
+            settings.ffmpeg_binary, "-y", "-loglevel", "error", "-i", str(clip),
             "-vf", vf, "-frames:v", str(frames), "-r", str(fps),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
             "-threads", "2", "-an", str(output),
@@ -433,7 +459,7 @@ class MediaService:
 
     def render_slideshow(
         self,
-        scenes: list[tuple[Path, float]],
+        scenes: list[tuple[Path, float]] | list[tuple[Path, float, Path | None]],
         audio_path: Path,
         *,
         aspect_ratio: str = "16:9",
@@ -452,11 +478,35 @@ class MediaService:
             folder = Path(tmp)
             clips: list[Path] = []
             # One small encode per scene keeps memory flat no matter how many scenes a video has.
-            for index, (image, seconds) in enumerate(scenes):
+            for index, scene in enumerate(scenes):
+                image, seconds = scene[0], scene[1]
+                animated = scene[2] if len(scene) > 2 else None
                 clip = folder / f"scene{index:03d}.mp4"
-                self._run_ffmpeg(
-                    self.scene_command(image, seconds, index, clip, width=width, height=height), clip, timeout=900
-                )
+                motion_seconds = 0.0
+                if animated and animated.exists():
+                    motion_seconds = min(probe_duration_seconds(animated) or 5.0, seconds)
+                still_seconds = seconds - motion_seconds
+                if motion_seconds and still_seconds >= 1.0:
+                    # pull out to the whole picture, then the clip animated from it carries on
+                    self._run_ffmpeg(
+                        self.scene_command(
+                            image, still_seconds, index, clip, width=width, height=height, motion=1, fade_out=False
+                        ),
+                        clip,
+                        timeout=900,
+                    )
+                    clips.append(clip)
+                    clip = folder / f"scene{index:03d}b.mp4"
+                elif motion_seconds:
+                    motion_seconds = seconds
+                if motion_seconds:
+                    self._run_ffmpeg(
+                        self.clip_command(animated, motion_seconds, clip, width=width, height=height), clip, timeout=900
+                    )
+                else:
+                    self._run_ffmpeg(
+                        self.scene_command(image, seconds, index, clip, width=width, height=height), clip, timeout=900
+                    )
                 clips.append(clip)
             listing = folder / "clips.txt"
             listing.write_text("\n".join(f"file '{clip.as_posix()}'" for clip in clips), encoding="utf-8")

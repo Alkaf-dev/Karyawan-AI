@@ -63,6 +63,14 @@ class Settings(BaseSettings):
         "tenang, jelas, berwibawa, tempo sedang, dengan jeda wajar di akhir kalimat."
     )
     video_provider: str = ""
+    # Optional provider/model for writing story-video image prompts (e.g. anthropic + claude-haiku-5-5).
+    # Used only when that provider has an API key; otherwise the graphic designer agent's own model.
+    visual_planning_provider: str = ""
+    visual_planning_model: str = ""
+    # Shared secret of the render agent on the owner's computer (local ComfyUI). Empty: feature off.
+    render_agent_token: str = ""
+    # Scenes per story video animated by the local agent (about 11 minutes each on a laptop GPU).
+    local_render_clips: int = 8
 
     ffmpeg_binary: str = "ffmpeg"
     storage_backend: str = "local"
