@@ -2,6 +2,8 @@
 
 import { ArrowRight, Bot, Command, LineChart, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
+
+import { LegalFooter } from "@/components/legal-footer";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -154,6 +156,7 @@ export default function LoginPage() {
               Create a free workspace
             </Link>
           </p>
+          <LegalFooter />
         </div>
       </div>
     </div>

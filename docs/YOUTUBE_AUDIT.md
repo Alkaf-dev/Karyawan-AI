@@ -39,7 +39,7 @@ Tujuan audit: setelah lolos, video yang diunggah Karyawan AI tidak lagi terkunci
 
 **Contact email:** *(email Anda — isi sendiri di formulir)*
 
-**Google Cloud project number:** *(dari langkah persiapan 1)*
+**Google Cloud project number:** 350661868861 (Project ID: karyawan-ai-516904)
 
 **API client name:** Karyawan AI
 
