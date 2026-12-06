@@ -281,7 +281,9 @@ export default function SocialPage() {
             </div>
             <div className="grid gap-2 p-4 md:grid-cols-2 xl:grid-cols-3">
               {(platforms.data ?? []).map((platform) => {
-                const account = connected.find((item) => item.platform_key === platform.key);
+                const account =
+                  connected.find((item) => item.platform_key === platform.key && item.status === "connected") ??
+                  connected.find((item) => item.platform_key === platform.key);
                 const caps = Object.entries(platform.capabilities ?? {}).filter(
                   ([key]) => !["comments", "webhooks", "monetary_analytics"].includes(key),
                 );
@@ -316,7 +318,7 @@ export default function SocialPage() {
                       >
                         API docs <ExternalLink className="size-3" />
                       </a>
-                      {account ? (
+                      {account && account.status === "connected" ? (
                         <Button
                           size="sm"
                           variant="ghost"
