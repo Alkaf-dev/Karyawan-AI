@@ -9,7 +9,6 @@ import {
   StaticBatch,
   carpetTexture,
   disposeMaterialCache,
-  elevator,
   glassWall,
   hashString,
   makePerson,
@@ -18,6 +17,8 @@ import {
   outerWall,
   parseColor,
   roomObject,
+  staircase,
+  stairwellRail,
   tileTexture,
   woodTexture,
   workstation,
@@ -45,7 +46,8 @@ const FLOOR_GAP = 3.1;
 const WALK_SPEED = 1.7;
 /** Ground speed of a rigged model's walk clip at normal playback, in office units per second. */
 const MODEL_STRIDE_SPEED = 0.6;
-const ELEVATOR_SECONDS = 1.3;
+/** Climbing is a little slower than walking on the flat. */
+const CLIMB_SPEED = 1.25;
 const CARD_ZOOM = 1.3;
 const MODE_KEY = "karyawan-office-3d-mode";
 
@@ -147,7 +149,10 @@ type PersonView = {
   floor: number;
   pos: { x: number; y: number };
   legs: Leg[];
-  liftTimer: number;
+  /** On the stairs between two floors, if any. */
+  climb: Climb | null;
+  /** Height above the floor the figure belongs to (on the stairs). */
+  rise: number;
   target: { x: number; y: number } | null;
   state: string;
   workstationId: string | null;
@@ -168,6 +173,9 @@ type PersonView = {
   visit: ReportVisit | null;
 };
 
+/** A walk up or down the flight between two floors; the figure belongs to the lower floor meanwhile. */
+type Climb = { from: number; to: number; t: number };
+
 type ReportVisit = {
   phase: "going" | "there" | "back";
   spot: FloorPoint;
@@ -182,6 +190,21 @@ type ReportVisit = {
 /** How long an employee stands at the CEO's desk reporting, and the backend's window for it. */
 const REPORT_STAY_MS = 8_000;
 const REPORT_WINDOW_MS = 90_000;
+
+/** A rectangle minus an opening cut into it (or the whole rectangle), as up to four rectangles. */
+function cutOut(x0: number, y0: number, x1: number, y1: number, hole: { x0: number; x1: number; y0: number; y1: number } | null) {
+  if (!hole) return [{ x0, y0, x1, y1 }];
+  const hx0 = Math.max(x0, hole.x0);
+  const hx1 = Math.min(x1, hole.x1);
+  const hy0 = Math.max(y0, hole.y0);
+  const hy1 = Math.min(y1, hole.y1);
+  return [
+    { x0, y0, x1, y1: hy0 },
+    { x0, y0: hy1, x1, y1 },
+    { x0, y0: hy0, x1: hx0, y1: hy1 },
+    { x0: hx1, y0: hy0, x1, y1: hy1 },
+  ].filter((piece) => piece.x1 - piece.x0 > 0.001 && piece.y1 - piece.y0 > 0.001);
+}
 
 /**
  * "stack": every floor at once, lifted apart like a cut-away building; "detail": one whole floor;
@@ -462,22 +485,30 @@ function createEngine(
       }
       group.add(peopleGroups[level]);
 
-      // slab + floors
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(plan.width + 0.6, 0.3, plan.height + 0.6), mat(0xe4e2dd, { roughness: 0.8 }));
-      slab.position.set(plan.width / 2, -0.15, plan.height / 2);
-      slab.receiveShadow = true;
-      group.add(slab);
-      const corridorTexture = tileTexture().clone();
-      corridorTexture.repeat.set(plan.width, plan.height);
-      corridorTexture.needsUpdate = true;
-      const corridor = new THREE.Mesh(
-        new THREE.PlaneGeometry(plan.width, plan.height),
-        new THREE.MeshStandardMaterial({ map: corridorTexture, roughness: 0.32, metalness: 0.02 }),
-      );
-      corridor.rotation.x = -Math.PI / 2;
-      corridor.position.set(plan.width / 2, 0.002, plan.height / 2);
-      corridor.receiveShadow = true;
-      group.add(corridor);
+      // slab + corridor floor, with an opening over the stairs on a floor they arrive at
+      const stairs = plan.stairs;
+      const opening = plan.stairsDown ? { x0: stairs.x0 - 0.1, x1: stairs.x1 + 0.1, y0: stairs.y0, y1: stairs.y1 + 0.1 } : null;
+      const slabMaterial = mat(0xe4e2dd, { roughness: 0.8 });
+      for (const piece of cutOut(-0.3, -0.3, plan.width + 0.3, plan.height + 0.3, opening)) {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(piece.x1 - piece.x0, 0.3, piece.y1 - piece.y0), slabMaterial);
+        slab.position.set((piece.x0 + piece.x1) / 2, -0.15, (piece.y0 + piece.y1) / 2);
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+      const corridorMaterial = new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.32, metalness: 0.02 });
+      for (const piece of cutOut(0, 0, plan.width, plan.height, opening)) {
+        const geometry = new THREE.PlaneGeometry(piece.x1 - piece.x0, piece.y1 - piece.y0);
+        // one tile per unit, continuous across the pieces
+        const uv = geometry.attributes.uv;
+        for (let i = 0; i < uv.count; i += 1) {
+          uv.setXY(i, piece.x0 + uv.getX(i) * (piece.x1 - piece.x0), piece.y0 + uv.getY(i) * (piece.y1 - piece.y0));
+        }
+        const corridor = new THREE.Mesh(geometry, corridorMaterial);
+        corridor.rotation.x = -Math.PI / 2;
+        corridor.position.set((piece.x0 + piece.x1) / 2, 0.002, (piece.y0 + piece.y1) / 2);
+        corridor.receiveShadow = true;
+        group.add(corridor);
+      }
 
       const batch = new StaticBatch();
       const ledPositions: THREE.Vector3[] = [];
@@ -563,10 +594,12 @@ function createEngine(
         seats.set(station.id, { floor: level, x: point.x + 0.5, y: point.y + 0.08 });
       }
 
-      // outer walls on the two back sides, elevator by the entrance hall
+      // outer walls on the two back sides; the stairs in the hall on the left
       outerWall(batch, 0, 0, plan.width, 0, new Set([1, 2]));
       outerWall(batch, 0, 0, 0, plan.height);
-      elevator(batch, plan.elevator.x, 0);
+      // the flight rises away from the camera (foot at y1, top at y0); the opening is left open there
+      if (plan.stairsUp) staircase(batch, stairs.x0, stairs.x1, stairs.y1, stairs.y0, FLOOR_GAP);
+      if (plan.stairsDown) stairwellRail(batch, stairs.x0, stairs.x1, stairs.y0, stairs.y1, "z0");
       batch.build(group);
 
       // floor name tag at the left corner, shown in the stacked view
@@ -583,21 +616,23 @@ function createEngine(
       overlay.appendChild(tag);
       floorTags.push({ el: tag, floor: level, world: new THREE.Vector3(-0.6, 0, plan.height + 0.6) });
 
-      // glass lift shaft from the floor below up to this floor's lift
-      if (level > 0) {
+      // stacked view: a glass stairwell from the top of the flight below up to this floor's opening
+      if (plan.stairsDown) {
         const shaft = new THREE.Group();
         shaft.userData.level = level;
-        const glass = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1, 0.9), shaftMaterial);
-        glass.position.set(plan.elevator.x + 0.5, 0.5, 0.45);
+        const width = stairs.x1 - stairs.x0;
+        const depth = stairs.y1 - stairs.y0;
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(width, 1, depth), shaftMaterial);
+        glass.position.set(stairs.x0 + width / 2, 0.5, stairs.y0 + depth / 2);
         shaft.add(glass);
-        for (const [dx, dz] of [
-          [-0.7, 0],
-          [0.7, 0],
-          [-0.7, 0.9],
-          [0.7, 0.9],
+        for (const [x, z] of [
+          [stairs.x0, stairs.y0],
+          [stairs.x1, stairs.y0],
+          [stairs.x0, stairs.y1],
+          [stairs.x1, stairs.y1],
         ]) {
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1, 0.05), shaftFrameMaterial);
-          post.position.set(plan.elevator.x + 0.5 + dx, 0.5, dz);
+          post.position.set(x, 0.5, z);
           shaft.add(post);
         }
         shaft.visible = false;
@@ -670,7 +705,8 @@ function createEngine(
     });
     for (const shaft of shaftGroup.children) {
       const level = shaft.userData.level as number;
-      const bottom = floorY(level - 1) + 2.3;
+      // from the top of the flight below (which rises FLOOR_GAP) to the underside of this floor
+      const bottom = floorY(level - 1) + FLOOR_GAP;
       const height = floorY(level) - 0.3 - bottom;
       shaft.visible = height > 0.5;
       shaft.position.y = bottom;
@@ -728,7 +764,7 @@ function createEngine(
   };
 
   const isSeated = (view: PersonView) => {
-    if (!view.workstationId || view.legs.length > 0 || view.liftTimer > 0) return false;
+    if (!view.workstationId || view.legs.length > 0 || view.climb) return false;
     const seat = seats.get(view.workstationId);
     if (!seat || seat.floor !== view.floor) return false;
     return Math.abs(seat.x - view.pos.x) < 0.35 && Math.abs(seat.y - view.pos.y) < 0.35;
@@ -853,7 +889,7 @@ function createEngine(
   const stepVisit = (view: PersonView) => {
     const visit = view.visit;
     if (!visit) return;
-    const arrived = view.legs.length === 0 && view.liftTimer <= 0;
+    const arrived = view.legs.length === 0 && !view.climb;
     const now = Date.now();
     if (visit.phase === "going" && arrived) {
       visit.phase = "there";
@@ -902,7 +938,8 @@ function createEngine(
           floor: here.floor,
           pos: { x: here.x, y: here.y },
           legs: [],
-          liftTimer: 0,
+          climb: null,
+          rise: 0,
           target: null,
           state: "IDLE",
           workstationId: employee.workstation_id,
@@ -1058,29 +1095,55 @@ function createEngine(
     rig.ring.visible = view.id === selectedPlacement;
   };
 
+  // ---------------------------------------------------------------- stairs
+
+  /** Head for the next floor: one flight, up or down. The figure joins the lower floor meanwhile. */
+  const startClimb = (view: PersonView, floor: number) => {
+    const from = view.floor;
+    const to = from + Math.sign(floor - from);
+    attach(view, Math.min(from, to));
+    view.climb = { from, to, t: 0 };
+  };
+
+  /**
+   * Move along the flight: on the flat from the foot to the first step, up the steps, then onto
+   * the landing at the top (or the reverse going down). In the stacked view the floors are pulled
+   * apart, so stepping off the top moves the figure across the gap to the floor above.
+   */
+  const stepClimb = (view: PersonView, dt: number) => {
+    const climb = view.climb!;
+    const up = climb.to > climb.from;
+    const stairs = layout!.floors[Math.min(climb.from, climb.to)].stairs;
+    const length = Math.abs(stairs.foot.y - stairs.top.y);
+    climb.t = Math.min(1, climb.t + (CLIMB_SPEED * dt) / length);
+    const along = up ? climb.t : 1 - climb.t;
+    // the flight rises from the foot (front, y1) toward the top (back, y0)
+    const y = stairs.foot.y + (stairs.top.y - stairs.foot.y) * along;
+    const onSteps = Math.min(1, Math.max(0, (stairs.y1 - y) / (stairs.y1 - stairs.y0)));
+    view.pos = { x: stairs.foot.x, y };
+    view.rise = onSteps * FLOOR_GAP;
+    view.heading = up ? Math.PI : 0;
+    if (climb.t < 1) return;
+    view.climb = null;
+    view.rise = 0;
+    attach(view, climb.to);
+    view.pos = up ? { ...stairs.top } : { ...stairs.foot };
+  };
+
   const animatePerson = (view: PersonView, dt: number) => {
     const rig = view.rig;
     let moving = false;
     stepVisit(view);
-    if (view.liftTimer > 0) {
-      view.liftTimer -= dt;
-      rig.root.visible = false;
-      if (view.liftTimer <= 0) {
-        const next = view.legs[0];
-        if (next) {
-          attach(view, next.floor);
-          const plan = layout!.floors[next.floor];
-          view.pos = { x: plan.elevator.x + 0.5, y: plan.elevator.y + 0.6 };
-        }
-        rig.root.visible = true;
-      }
+    if (view.climb) {
+      moving = true;
+      stepClimb(view, dt);
     } else if (view.legs.length > 0) {
       const leg = view.legs[0];
       if (leg.floor !== view.floor) {
-        view.liftTimer = ELEVATOR_SECONDS;
+        startClimb(view, leg.floor);
       } else if (leg.path.length === 0) {
         view.legs.shift();
-        if (view.legs.length > 0) view.liftTimer = ELEVATOR_SECONDS;
+        if (view.legs.length > 0 && view.legs[0].floor !== view.floor) startClimb(view, view.legs[0].floor);
       } else {
         moving = true;
         let remaining = WALK_SPEED * dt;
@@ -1101,14 +1164,14 @@ function createEngine(
         }
         if (leg.path.length === 0) {
           view.legs.shift();
-          if (view.legs.length > 0) view.liftTimer = ELEVATOR_SECONDS;
+          if (view.legs.length > 0 && view.legs[0].floor !== view.floor) startClimb(view, view.legs[0].floor);
         }
       }
     }
 
     const seated = isSeated(view);
     const t = time + view.phase;
-    rig.root.position.set(view.pos.x, 0, view.pos.y);
+    rig.root.position.set(view.pos.x, view.rise, view.pos.y);
     let heading = view.heading;
     const reportingNow = view.visit?.phase === "there";
     if (seated) heading = 0; // desks face the camera
@@ -1176,7 +1239,7 @@ function createEngine(
     for (const view of people.values()) {
       const onFloor = shown(view.floor) && view.rig.root.visible;
       const seated = isSeated(view);
-      head.set(view.pos.x, floorY(view.floor) + (seated ? 1.42 : 1.55), view.pos.y);
+      head.set(view.pos.x, floorY(view.floor) + view.rise + (seated ? 1.42 : 1.55), view.pos.y);
       const p = toScreen(head);
       const focus = view.id === selectedEmployee || view.id === hovered;
       // zoomed in, everyone wears a "name · activity" bubble, like a life-sim game; in the room view

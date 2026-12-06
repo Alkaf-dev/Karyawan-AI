@@ -22,8 +22,45 @@ export type FloorPlan = {
   width: number;
   height: number;
   rooms: PlacedRoom[];
-  elevator: { x: number; y: number };
+  /** A staircase rises from this floor to the one above. */
+  stairsUp: boolean;
+  /** The staircase from the floor below arrives through an opening in this floor. */
+  stairsDown: boolean;
+  /** Where the flight is (the same on every floor). */
+  stairs: Stairs;
 };
+
+/**
+ * The staircase in the hall on the left (layout coordinates): a straight flight between x0..x1
+ * from `foot` at the front (y1 side) of the lower floor, rising away from the camera toward y0,
+ * to `top` behind it on the floor above, which has an opening over the flight. The steps face the
+ * camera, so the flight reads as stairs. Replaces the old elevator.
+ */
+export type Stairs = {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  /** Where a climber starts on the lower floor. */
+  foot: { x: number; y: number };
+  /** Where a climber steps off on the upper floor. */
+  top: { x: number; y: number };
+};
+
+/** Width of the hall on the left of every floor: the stairs plus a walkway beside them. */
+const HALL = 5;
+const STAIR_RUN = 6;
+
+/** The flight sits at the front of the hall, its foot near the front edge of the smallest floor. */
+function stairsFor(floors: { height: number }[]): Stairs {
+  const front = Math.min(...floors.map((plan) => plan.height));
+  const y1 = Math.max(Math.floor(front - 1.6) + 0.4, STAIR_RUN + 2.4);
+  const y0 = y1 - STAIR_RUN;
+  const x0 = 0.8;
+  const x1 = 3.8;
+  const x = (x0 + x1) / 2;
+  return { x0, x1, y0, y1, foot: { x, y: y1 + 0.5 }, top: { x, y: y0 - 0.6 } };
+}
 
 export type BuildingLayout = {
   floors: FloorPlan[];
@@ -38,14 +75,14 @@ export function floorForRoom(room: OfficeRoom) {
 
 const FLOOR_NAMES = ["Lantai 1 · Umum", "Lantai 2 · Departemen"];
 
-/** Grid-pack rooms with one-tile corridors around every room and an elevator lobby. */
+/** Grid-pack rooms with one-tile corridors around every room and a stair hall on the left. */
 export function buildLayout(snapshot: OfficeSnapshot): BuildingLayout {
   const byFloor: OfficeRoom[][] = [[], []];
   const order = (room: OfficeRoom) => room.y * 1000 + room.x;
   for (const room of snapshot.rooms.slice().sort((a, b) => order(a) - order(b))) {
     byFloor[floorForRoom(room)].push(room);
   }
-  // Put the reception first so it sits next to the entrance and elevator.
+  // Put the reception first so it sits next to the entrance and the stairs.
   byFloor[0].sort((a, b) => Number(b.zone_type === "lobby") - Number(a.zone_type === "lobby"));
 
   const doorTiles = snapshot.tiles.filter((tile) => tile.tile_type === "door");
@@ -53,8 +90,8 @@ export function buildLayout(snapshot: OfficeSnapshot): BuildingLayout {
   const floors: FloorPlan[] = byFloor.map((list, level) => {
     const columns = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.6)));
     const cell = Math.max(7, ...list.map((room) => Math.max(room.width, room.height))) + 1;
-    // column 0 is reserved for the elevator hall on the left
-    const hall = 3;
+    // the stair hall on the left
+    const hall = HALL;
     const placed: PlacedRoom[] = list.map((room, index) => {
       const col = index % columns;
       const row = Math.floor(index / columns);
@@ -82,9 +119,17 @@ export function buildLayout(snapshot: OfficeSnapshot): BuildingLayout {
       width,
       height,
       rooms: placed,
-      elevator: { x: 1, y: 1 },
+      stairsUp: level < byFloor.length - 1,
+      stairsDown: level > 0,
+      stairs: null as unknown as Stairs,
     };
   });
+  const stairs = stairsFor(floors);
+  for (const plan of floors) {
+    plan.stairs = stairs;
+    // the floor reaches past the foot of the flight, so there is room to step on
+    plan.height = Math.max(plan.height, Math.ceil(stairs.foot.y + 1));
+  }
   return { floors, rooms };
 }
 
@@ -164,8 +209,18 @@ function gridFor(plan: FloorPlan) {
   return grid;
 }
 
+/** Tiles taken by the flight going up (on the lower floor) or the opening over it (upper floor). */
+function stairBlocked(plan: FloorPlan, x: number, y: number) {
+  const stairs = plan.stairs;
+  if (x < Math.floor(stairs.x0) || x >= Math.ceil(stairs.x1)) return false;
+  if (plan.stairsDown && y >= Math.floor(stairs.y0) && y < Math.ceil(stairs.y1)) return true;
+  // the low first step, at the front, can be walked round at the foot
+  return plan.stairsUp && y >= Math.floor(stairs.y0) && y < Math.floor(stairs.y1);
+}
+
 function canStep(grid: Grid, ax: number, ay: number, bx: number, by: number) {
   if (bx < 0 || by < 0 || bx >= grid.plan.width || by >= grid.plan.height) return false;
+  if (stairBlocked(grid.plan, bx, by)) return false;
   const ra = grid.roomAt(ax, ay);
   const rb = grid.roomAt(bx, by);
   if (ra === rb) return true;
@@ -234,17 +289,24 @@ export function findFloorPath(plan: FloorPlan, from: { x: number; y: number }, t
 
 export type Leg = { floor: number; path: { x: number; y: number }[] };
 
-/** Route between two layout points, through the elevator when floors differ. */
+/**
+ * Route between two layout points. Between floors it goes by the stairs, one flight per floor:
+ * each leg ends at the stairs and the next starts at the other end of the flight.
+ */
 export function planRoute(layout: BuildingLayout, from: FloorPoint, to: FloorPoint): Leg[] {
   if (from.floor === to.floor) {
     return [{ floor: from.floor, path: findFloorPath(layout.floors[from.floor], from, to) }];
   }
-  const a = layout.floors[from.floor];
-  const b = layout.floors[to.floor];
-  const liftA = { x: a.elevator.x + 0.5, y: a.elevator.y + 1.2 };
-  const liftB = { x: b.elevator.x + 0.5, y: b.elevator.y + 1.2 };
-  return [
-    { floor: from.floor, path: findFloorPath(a, from, liftA) },
-    { floor: to.floor, path: findFloorPath(b, liftB, to) },
-  ];
+  const legs: Leg[] = [];
+  const step = to.floor > from.floor ? 1 : -1;
+  let at: { x: number; y: number } = from;
+  for (let floor = from.floor; floor !== to.floor; floor += step) {
+    // going up you leave from the foot of the flight; going down, from its top
+    const stairs = layout.floors[floor].stairs;
+    const exit = step > 0 ? stairs.foot : stairs.top;
+    legs.push({ floor, path: findFloorPath(layout.floors[floor], at, exit) });
+    at = step > 0 ? stairs.top : stairs.foot;
+  }
+  legs.push({ floor: to.floor, path: findFloorPath(layout.floors[to.floor], at, to) });
+  return legs;
 }

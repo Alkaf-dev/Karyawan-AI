@@ -611,16 +611,87 @@ export function outerWall(batch: StaticBatch, x0: number, z0: number, x1: number
   }
 }
 
-/** Elevator doors set into the back wall. */
-export function elevator(batch: StaticBatch, x: number, z: number) {
-  const steel = mat(0xc3cad1, { roughness: 0.25, metalness: 0.7 });
-  const frame = mat(0x8d969e, { roughness: 0.3, metalness: 0.6 });
-  batch.box(1.3, 2.0, 0.1, frame, x + 0.5, 0, z + 0.03);
-  batch.box(0.55, 1.85, 0.04, steel, x + 0.22, 0, z + 0.1);
-  batch.box(0.55, 1.85, 0.04, steel, x + 0.78, 0, z + 0.1);
-  batch.box(0.3, 0.12, 0.03, mat(0x111827, { emissive: 0x0b1220 }), x + 0.5, 1.92, z + 0.1);
-  batch.box(0.06, 0.12, 0.03, mat(0x334155), x + 1.2, 0.95, z + 0.1);
-  batch.sphere(0.018, mat(0x5eead4, { emissive: 0x5eead4 }), x + 1.2, 1.0, z + 0.12, 0);
+/** Rails along a run from (x0, z0) to (x1, z1): posts, a top rail and glass between them. */
+function railing(batch: StaticBatch, x0: number, z0: number, x1: number, z1: number, metal: THREE.Material, glass: THREE.Material) {
+  const length = Math.hypot(x1 - x0, z1 - z0);
+  const ry = Math.atan2(x1 - x0, z1 - z0);
+  const cx = (x0 + x1) / 2;
+  const cz = (z0 + z1) / 2;
+  const posts = Math.max(1, Math.round(length / 0.8));
+  for (let i = 0; i <= posts; i += 1) {
+    const f = i / posts;
+    batch.box(0.045, 0.9, 0.045, metal, x0 + (x1 - x0) * f, 0, z0 + (z1 - z0) * f);
+  }
+  batch.box(0.07, 0.05, length + 0.04, metal, cx, 0.9, cz, { ry });
+  batch.box(0.02, 0.72, length, glass, cx, 0.12, cz, { ry, shadow: false });
+}
+
+/**
+ * A straight flight of stairs from `zLow` (the foot, on the floor) up to `zHigh` (rising `rise`),
+ * x0..x1 wide; zHigh may be on either side of zLow. Wooden treads on white risers, side panels
+ * closing the flight with a wooden string on top, a glass handrail on the +x side. Static.
+ */
+export function staircase(batch: StaticBatch, x0: number, x1: number, zLow: number, zHigh: number, rise: number) {
+  const wood = mat(0xc89b6d, { roughness: 0.55 });
+  const riserMat = mat(0xf3f1ec, { roughness: 0.8 });
+  const side = mat(0xf1eee8, { roughness: 0.8 });
+  const metal = mat(0x4b5563, { roughness: 0.35, metalness: 0.6 });
+  const glass = mat(0xbfe2f2, { roughness: 0.05, emissive: 0x9fd2ea, transparent: 0.75 });
+  const d = Math.sign(zHigh - zLow) || 1;
+  const run = Math.abs(zHigh - zLow);
+  const steps = Math.max(4, Math.round(rise / 0.2));
+  const step = rise / steps;
+  const tread = run / steps;
+  const width = x1 - x0;
+  const cx = (x0 + x1) / 2;
+  const zMid = (zLow + zHigh) / 2;
+  for (let i = 0; i < steps; i += 1) {
+    const z = zLow + d * i * tread;
+    batch.box(width, step, 0.04, riserMat, cx, i * step, z + d * 0.02);
+    batch.box(width + 0.04, 0.05, tread + 0.04, wood, cx, (i + 1) * step - 0.05, z + (d * tread) / 2);
+  }
+  const slope = Math.atan2(rise, run);
+  const length = Math.hypot(rise, run);
+  // side panels: a wedge from the floor up to the steps closes the flight on both sides
+  const wedge = new THREE.Shape();
+  wedge.moveTo(0, 0);
+  wedge.lineTo(run, 0);
+  wedge.lineTo(run, rise);
+  wedge.lineTo(0, step);
+  wedge.closePath();
+  const panel = new THREE.ExtrudeGeometry(wedge, { depth: 0.05, bevelEnabled: false });
+  // shape x along the flight, y up, extrusion toward -x (a rotation, not a mirror: faces stay outward)
+  panel.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)));
+  // turned round (about y) when the flight rises toward -z; the extrusion then runs toward +x
+  const turn = d > 0 ? 0 : Math.PI;
+  for (const x of d > 0 ? [x0, x1 + 0.05] : [x0 - 0.05, x1]) batch.add(panel.clone(), side, x, 0, zLow, { ry: turn });
+  panel.dispose();
+  // a wooden string along the top edge of each side panel
+  for (const x of [x0 - 0.025, x1 + 0.025]) {
+    batch.add(new THREE.BoxGeometry(0.08, 0.07, length), wood, x, rise / 2 + 0.02, zMid, { rx: -d * slope });
+  }
+  // handrail on the open side: posts on every few steps and a slanted rail on top
+  const posts = Math.max(2, Math.round(steps / 4));
+  for (let i = 0; i <= posts; i += 1) {
+    const f = i / posts;
+    batch.box(0.04, 0.9, 0.04, metal, x1 + 0.04, f * rise, zLow + d * (f * run + 0.1));
+  }
+  batch.add(new THREE.BoxGeometry(0.06, 0.05, length + 0.1), metal, x1 + 0.04, rise / 2 + 0.92, zMid + d * 0.1, { rx: -d * slope });
+  batch.add(new THREE.BoxGeometry(0.02, 0.7, length), glass, x1 + 0.04, rise / 2 + 0.5, zMid + d * 0.1, { rx: -d * slope, shadow: false });
+}
+
+/**
+ * Rails round the opening an upper floor has over the stairs (x0..x1, z0..z1), on every side but
+ * the outer wall (-x) and `open`, the edge people step off at.
+ */
+export function stairwellRail(batch: StaticBatch, x0: number, x1: number, z0: number, z1: number, open: "z0" | "z1") {
+  const metal = mat(0x4b5563, { roughness: 0.35, metalness: 0.6 });
+  const glass = mat(0xbfe2f2, { roughness: 0.05, emissive: 0x9fd2ea, transparent: 0.75 });
+  const closed = open === "z0" ? z1 + 0.05 : z0 - 0.05;
+  railing(batch, 0.05, closed, x1 + 0.08, closed, metal, glass);
+  railing(batch, x1 + 0.08, z0 - 0.05, x1 + 0.08, z1 + 0.05, metal, glass);
+  // a lip round the closed edge of the opening
+  batch.box(x1 - x0 + 0.1, 0.03, 0.08, mat(0xb8b4ac), (x0 + x1) / 2, 0, closed, { shadow: false });
 }
 
 // ---------------------------------------------------------------- people
