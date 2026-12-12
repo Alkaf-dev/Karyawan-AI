@@ -177,6 +177,23 @@ def write_film_plan(series_id: str):
         db.close()
 
 
+@celery_app.task(name="karyawan.write_film_script")
+def write_film_script(episode_id: str):
+    import logging
+
+    from app.services.film_script import FilmScriptWriter
+
+    db = SessionLocal()
+    try:
+        episode = FilmScriptWriter(db).write(uuid.UUID(episode_id))
+        return {"episode_id": episode_id, "status": episode.status}
+    except Exception as exc:  # noqa: BLE001 - the writer recorded draft_failed; never raise
+        logging.getLogger(__name__).exception("Film script task failed")
+        return {"episode_id": episode_id, "error": str(getattr(exc, "message", exc))[:200]}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="karyawan.render_shorts")
 def render_shorts(project_id: str):
     from app.services.shorts import ShortsService

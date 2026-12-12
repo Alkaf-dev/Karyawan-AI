@@ -214,7 +214,6 @@ def test_items_with_episodes_are_locked(client, owner_headers, business, monkeyp
     assert _generate(client, owner_headers, series["id"]).status_code == 422
 
 
-@pytest.mark.xfail(strict=True, reason="needs Task 4")
 def test_approving_the_plan_starts_episode_one(client, owner_headers, business, monkeypatch):
     series = _ready(client, owner_headers, business, monkeypatch)
     assert client.post(f"/api/v1/films/series/{series['id']}/plan/approve", headers=owner_headers).status_code == 200

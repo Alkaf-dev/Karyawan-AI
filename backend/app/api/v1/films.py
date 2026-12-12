@@ -6,10 +6,13 @@ import uuid
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.core.errors import ValidationError
 from app.core.deps import CurrentUser, DB, require_business_access
-from app.models.film import FilmCharacter, FilmPlanItem, FilmSeries
+from app.core.errors import NotFoundError
+from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
+from app.services.film_rules import build_flow_prompt
 from app.services.film_service import FilmService
 
 log = logging.getLogger(__name__)
@@ -189,3 +192,82 @@ def delete_plan_item(item_id: uuid.UUID, user: CurrentUser, db: DB):
 def move_plan_item(item_id: uuid.UUID, payload: PlanItemMove, user: CurrentUser, db: DB):
     service, item = _item_for(db, user, item_id)
     return _plan_item(service.move_plan_item(item, payload.position))
+
+
+# ------------------------------------------------------------------ episodes
+
+
+def _episode_head(e: FilmEpisode) -> dict:
+    return {
+        "id": str(e.id),
+        "series_id": str(e.series_id),
+        "number": e.number,
+        "title": e.title,
+        "lesson": e.lesson,
+        "target_seconds": e.target_seconds,
+        "status": e.status,
+        "error": e.error,
+        "plan_item_id": str(e.plan_item_id) if e.plan_item_id else None,
+    }
+
+
+def _shot(s: FilmShot, series: FilmSeries, characters: dict[str, FilmCharacter]) -> dict:
+    return {
+        "id": str(s.id),
+        "number": s.number,
+        "start_seconds": s.start_seconds,
+        "part_title": s.part_title,
+        "location": s.location,
+        "characters": list(s.characters or []),
+        "start_frame": s.start_frame,
+        "camera": s.camera,
+        "actions": list(s.actions or []),
+        "dialogue": s.dialogue,
+        "narration": s.narration,
+        "ambience": s.ambience,
+        "source_ref": s.source_ref,
+        "approval": s.approval,
+        "owner_note": s.owner_note,
+        "frame_asset_id": str(s.frame_asset_id) if s.frame_asset_id else None,
+        "clip_asset_id": str(s.clip_asset_id) if s.clip_asset_id else None,
+        "flow_prompt": build_flow_prompt(series, characters, s) if s.approval == "approved" else None,
+    }
+
+
+def _episode_for(db, user, episode_id: uuid.UUID, role: str) -> tuple[FilmService, FilmEpisode]:
+    episode = db.get(FilmEpisode, episode_id)
+    if not episode:
+        raise NotFoundError("Film episode not found.")
+    require_business_access(db, user, episode.business_id, minimum_role=role)
+    return FilmService(db), episode
+
+
+@router.post("/films/series/{series_id}/next-episode", status_code=201)
+def next_episode(series_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, series = _series_for(db, user, series_id, "manager")
+    episode = service.create_next_episode(series)
+    if episode is None:
+        raise ValidationError("Semua episode di daftar sudah dibuat.")
+    return _episode_head(episode)
+
+
+@router.post("/films/episodes/{episode_id}/regenerate")
+def regenerate_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "manager")
+    if episode.status not in {"draft_failed", "needs_approval"}:
+        raise ValidationError("Naskah episode ini tidak bisa ditulis ulang pada status sekarang.")
+    episode.status = "drafting"
+    episode.error = ""
+    db.commit()
+    service.queue_script(episode.id)
+    db.refresh(episode)
+    return _episode_head(episode)
+
+
+@router.get("/films/episodes/{episode_id}")
+def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "viewer")
+    series = service.get_series(episode.series_id)
+    characters = {c.key: c for c in service.characters(series.id)}
+    shots = db.scalars(select(FilmShot).where(FilmShot.episode_id == episode.id).order_by(FilmShot.number)).all()
+    return {**_episode_head(episode), "shots": [_shot(s, series, characters) for s in shots]}

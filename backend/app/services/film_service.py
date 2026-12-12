@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFoundError, ValidationError
 from app.models.business import Business
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
+
+log = logging.getLogger(__name__)
 
 DEFAULT_STYLE = "3D animated feature film, soft warm lighting, rich textures"
 DEFAULT_FRAME_CHARACTERS = [
@@ -190,9 +193,73 @@ class FilmService:
         self.db.refresh(item)
         return item
 
-    def create_next_episode(self, series: FilmSeries):
-        """Starts the next episode from the plan. Implemented with the episode writer (Task 4)."""
-        return None
+    def create_next_episode(self, series: FilmSeries, target_seconds: int = 300) -> FilmEpisode | None:
+        """Creates the next planned episode and queues its script writer; None when the plan is finished."""
+        from app.models.content import ContentProject
+
+        if series.plan_status != "approved":
+            raise ValidationError("Daftar episode belum disetujui.")
+        busy = self.db.scalar(
+            select(FilmEpisode.id).where(FilmEpisode.series_id == series.id, FilmEpisode.status == "drafting")
+        )
+        if busy:
+            raise ValidationError("Naskah episode sebelumnya masih ditulis.")
+        item = self.db.scalar(
+            select(FilmPlanItem)
+            .where(FilmPlanItem.series_id == series.id, FilmPlanItem.episode_id.is_(None))
+            .order_by(FilmPlanItem.position)
+            .limit(1)
+        )
+        if not item:
+            return None
+        project = ContentProject(
+            business_id=series.business_id, title=item.title, content_type="film_episode", status="drafting"
+        )
+        self.db.add(project)
+        self.db.flush()
+        episode = FilmEpisode(
+            series_id=series.id,
+            business_id=series.business_id,
+            project_id=project.id,
+            plan_item_id=item.id,
+            number=item.position,
+            title=item.title,
+            target_seconds=target_seconds,
+            status="drafting",
+            error="",
+        )
+        self.db.add(episode)
+        self.db.flush()
+        item.episode_id = episode.id
+        self.db.commit()
+        self.db.refresh(episode)
+        self.queue_script(episode.id)
+        self.db.refresh(episode)
+        return episode
+
+    def queue_script(self, episode_id: uuid.UUID) -> None:
+        """Write the script on the worker; inline when there is no queue. Failures land on the episode."""
+        from app.core.config import settings
+
+        if settings.celery_task_always_eager:
+            self._write_inline(episode_id)
+            return
+        from app.workers.tasks import write_film_script
+
+        try:
+            write_film_script.delay(str(episode_id))
+        except Exception:
+            log.exception("Could not queue the film script; writing inline")
+            self._write_inline(episode_id)
+
+    def _write_inline(self, episode_id: uuid.UUID) -> None:
+        from app.services.film_script import FilmScriptWriter
+
+        try:
+            FilmScriptWriter(self.db).write(episode_id)
+        except Exception:  # noqa: BLE001 - already recorded on the episode as draft_failed
+            log.exception("Film script failed")
+        self.db.expire_all()
 
     def approve_plan(self, series: FilmSeries, user) -> FilmSeries:
         if series.plan_status != "needs_approval":
@@ -201,7 +268,15 @@ class FilmService:
         self.db.commit()
         has_episode = self.db.scalar(select(FilmEpisode.id).where(FilmEpisode.series_id == series.id).limit(1))
         if not has_episode:
-            self.create_next_episode(series)
+            try:
+                self.create_next_episode(series)
+            except Exception as exc:  # noqa: BLE001 - the plan stays approved; tell the owner what failed
+                self.db.rollback()
+                log.exception("Could not start the first episode")
+                raise ValidationError(
+                    "Daftar disetujui, tetapi episode pertama belum bisa dibuat: "
+                    + str(getattr(exc, "message", exc))[:300]
+                ) from exc
         self.db.refresh(series)
         return series
 
