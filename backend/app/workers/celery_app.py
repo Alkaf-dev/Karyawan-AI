@@ -58,4 +58,16 @@ celery_app.conf.beat_schedule = {
         "task": "karyawan.process_scheduled_jobs",
         "schedule": crontab(minute="*/10"),
     },
+    "telegram-poll-every-minute": {
+        "task": "karyawan.telegram_poll",
+        "schedule": crontab(minute="*"),
+    },
+    "film-morning-reminder": {  # 07:00 WIB
+        "task": "karyawan.film_morning_reminder",
+        "schedule": crontab(hour=0, minute=0),
+    },
+    "film-afternoon-reminder": {  # 16:00 WIB
+        "task": "karyawan.film_afternoon_reminder",
+        "schedule": crontab(hour=9, minute=0),
+    },
 }

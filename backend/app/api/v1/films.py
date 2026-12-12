@@ -401,3 +401,19 @@ def films_today(business_id: uuid.UUID, user: CurrentUser, db: DB):
             for s in shots
         ]
     }
+
+
+@router.post("/films/telegram/link")
+def telegram_link(user: CurrentUser, db: DB):
+    from app.services.telegram import TelegramService
+
+    return TelegramService(db).start_link(user)
+
+
+@router.get("/films/telegram/status")
+def telegram_status(user: CurrentUser, db: DB):
+    from app.models.film import TelegramLink
+    from app.services.telegram import TelegramService
+
+    link = db.scalar(select(TelegramLink).where(TelegramLink.user_id == user.id))
+    return {"enabled": TelegramService(db).enabled(), "linked": bool(link and link.chat_id)}

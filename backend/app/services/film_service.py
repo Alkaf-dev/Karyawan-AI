@@ -658,4 +658,6 @@ class FilmService:
         return shot
 
     def _notify_owner(self, business_id: uuid.UUID, text: str) -> None:
-        """Seam for the reminders task; nothing is sent until then."""
+        from app.services.film_reminders import notify_owner
+
+        notify_owner(self.db, business_id, text)

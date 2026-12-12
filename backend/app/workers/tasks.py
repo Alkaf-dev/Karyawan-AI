@@ -214,3 +214,41 @@ def local_render_watchdog():
         return {"given_up": LocalRenderService(db).watchdog()}
     finally:
         db.close()
+
+
+def _run_film_task(name: str, body):
+    import logging
+
+    db = SessionLocal()
+    try:
+        return body(db)
+    except Exception:
+        logging.getLogger(__name__).exception("%s failed", name)
+        return None
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.telegram_poll")
+def telegram_poll():
+    from app.services.telegram import TelegramService
+
+    def body(db):
+        service = TelegramService(db)
+        return {"handled": service.poll() if service.enabled() else 0}
+
+    return _run_film_task("telegram_poll", body)
+
+
+@celery_app.task(name="karyawan.film_morning_reminder")
+def film_morning_reminder():
+    from app.services.film_reminders import morning_reminder
+
+    return _run_film_task("film_morning_reminder", lambda db: {"sent": morning_reminder(db)})
+
+
+@celery_app.task(name="karyawan.film_afternoon_reminder")
+def film_afternoon_reminder():
+    from app.services.film_reminders import afternoon_reminder
+
+    return _run_film_task("film_afternoon_reminder", lambda db: {"sent": afternoon_reminder(db)})
