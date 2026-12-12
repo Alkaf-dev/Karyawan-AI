@@ -1,6 +1,7 @@
 """Writes one Sirah episode scene by scene on the free model: outline first, then one call per part."""
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
@@ -84,6 +85,102 @@ class FilmScriptWriter:
             raise
         self.db.refresh(episode)
         return episode
+
+    def rewrite_shots(self, episode_id: uuid.UUID, numbers: list[int]) -> None:
+        """Re-ask the free model for only these shots, with the owner's notes. On failure nothing changes."""
+        episode = self.db.get(FilmEpisode, episode_id)
+        if not episode:
+            raise NotFoundError("Film episode not found.")
+        series = self.db.get(FilmSeries, episode.series_id)
+        business = self.db.get(Business, episode.business_id)
+        item = self.db.get(FilmPlanItem, episode.plan_item_id) if episode.plan_item_id else None
+        if not item:
+            raise ValidationError("Episode ini tidak punya item di daftar episode.")
+        shots = {s.number: s for s in self.db.scalars(select(FilmShot).where(FilmShot.episode_id == episode.id))}
+        wanted = sorted(set(numbers))
+        if not wanted or any(n not in shots for n in wanted):
+            raise ValidationError("Adegan yang ditulis ulang tidak ditemukan.")
+        total = len(shots)
+        known = {c.key: c for c in self._characters(series.id)}
+
+        def is_frame(number: int) -> bool:
+            return number <= FRAME_SHOTS or number > total - FRAME_SHOTS
+
+        def parse(data: dict) -> list[dict]:
+            raw = data.get("shots") if isinstance(data, dict) else None
+            if not isinstance(raw, list):
+                raise _Invalid(["balasan harus berisi daftar 'shots'"])
+            by_number = {s.get("number"): s for s in raw if isinstance(s, dict)}
+            if len(raw) != len(wanted) or sorted(k for k in by_number if isinstance(k, int)) != wanted:
+                raise _Invalid([f"harus berisi tepat adegan {', '.join(map(str, wanted))}"])
+            rows: list[dict] = []
+            problems: list[str] = []
+            for number in wanted:
+                part = {"title": shots[number].part_title, "shots": 1, "frame": is_frame(number)}
+                try:
+                    rows.extend(self._parse_part({"shots": [by_number[number]]}, known, series, part, number))
+                except _Invalid as exc:
+                    problems.extend(exc.args[0])
+            if problems:
+                raise _Invalid(problems)
+            return rows
+
+        rows = self._ask(
+            business,
+            lambda problem: self._rewrite_prompt(
+                series, item, list(known.values()), episode, [shots[n] for n in wanted], is_frame, problem
+            ),
+            parse,
+            max_tokens=6000,
+        )
+        for row in rows:
+            shot = shots[row["number"]]
+            for key, value in row.items():
+                setattr(shot, key, value)
+            shot.approval = "needs_approval"
+        self.db.commit()
+
+    def _rewrite_prompt(self, series, item, characters, episode, targets, is_frame, problem: str) -> str:
+        blocks = []
+        for shot in targets:
+            kind = (
+                "FRAME story shot (only UMAR and KAKEK)"
+                if is_frame(shot.number)
+                else "STORY shot (UMAR and KAKEK must NOT appear)"
+            )
+            current = {
+                "number": shot.number,
+                "location": shot.location,
+                "characters": shot.characters,
+                "start_frame": shot.start_frame,
+                "camera": shot.camera,
+                "actions": shot.actions,
+                "dialogue": shot.dialogue,
+                "narration": shot.narration,
+                "ambience": shot.ambience,
+                "source_ref": shot.source_ref,
+            }
+            blocks.append(
+                f"Shot {shot.number} ({kind}, part: {shot.part_title})\n"
+                f"Current version: {json.dumps(current, ensure_ascii=False)}\n"
+                f"Owner note: {shot.owner_note}"
+            )
+        numbers = ", ".join(str(s.number) for s in targets)
+        text = (
+            f"Rewrite ONLY shots {numbers} of the episode, following the owner's notes.\n\n"
+            + self._context(series, item, characters)
+            + f"\nEpisode title: {episode.title}; lesson: {episode.lesson}\n\n"
+            + "\n\n".join(blocks)
+            + f"\n\nWrite exactly {len(targets)} shots numbered {numbers}.\n"
+            'Reply with JSON: {"shots": [{"number": int, "location": str, "characters": [KEY], '
+            '"start_frame": str (English, the first frame), "camera": str, '
+            '"actions": [{"from": int, "to": int, "text": str (English)}], '
+            '"dialogue": {"speaker": KEY, "tone": str, "line": str (Indonesian)} or null, '
+            '"narration": str (Indonesian, may be empty), "ambience": str, "source_ref": str}]}.\n'
+        )
+        if problem:
+            text += f"\nYour previous reply was rejected: {problem}. Fix these and answer again.\n"
+        return text
 
     # ------------------------------------------------------------ internals
 

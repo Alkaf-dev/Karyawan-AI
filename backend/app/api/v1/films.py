@@ -263,6 +263,59 @@ def regenerate_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     return _episode_head(episode)
 
 
+class RejectBody(BaseModel):
+    notes: dict[int, str]
+
+
+class ShotEdit(BaseModel):
+    camera: str | None = Field(default=None, max_length=500)
+    start_frame: str | None = Field(default=None, max_length=4000)
+    location: str | None = Field(default=None, max_length=500)
+    actions: list[dict] | None = None
+    dialogue: dict | None = None
+    narration: str | None = Field(default=None, max_length=4000)
+    ambience: str | None = Field(default=None, max_length=500)
+
+
+def _shot_for(db, user, shot_id: uuid.UUID) -> tuple[FilmService, FilmShot]:
+    shot = db.get(FilmShot, shot_id)
+    if not shot:
+        raise NotFoundError("Film shot not found.")
+    episode = db.get(FilmEpisode, shot.episode_id)
+    require_business_access(db, user, episode.business_id, minimum_role="manager")
+    return FilmService(db), shot
+
+
+def _shot_response(service: FilmService, shot: FilmShot) -> dict:
+    episode = service.db.get(FilmEpisode, shot.episode_id)
+    series = service.get_series(episode.series_id)
+    return _shot(shot, series, {c.key: c for c in service.characters(series.id)})
+
+
+@router.post("/films/episodes/{episode_id}/approve")
+def approve_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "manager")
+    return _episode_head(service.approve_episode(episode, user))
+
+
+@router.post("/films/episodes/{episode_id}/reject")
+def reject_episode(episode_id: uuid.UUID, payload: RejectBody, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "manager")
+    return _episode_head(service.reject_episode(episode, user, payload.notes))
+
+
+@router.patch("/films/shots/{shot_id}")
+def edit_shot(shot_id: uuid.UUID, payload: ShotEdit, user: CurrentUser, db: DB):
+    service, shot = _shot_for(db, user, shot_id)
+    return _shot_response(service, service.edit_shot(shot, payload.model_dump(exclude_unset=True)))
+
+
+@router.post("/films/shots/{shot_id}/approve")
+def approve_shot(shot_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, shot = _shot_for(db, user, shot_id)
+    return _shot_response(service, service.approve_shot(shot, user))
+
+
 @router.get("/films/episodes/{episode_id}")
 def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     service, episode = _episode_for(db, user, episode_id, "viewer")

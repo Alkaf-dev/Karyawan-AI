@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError, ValidationError
 from app.models.business import Business
+from app.models.base import utcnow
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 
 log = logging.getLogger(__name__)
@@ -284,6 +285,164 @@ class FilmService:
                 ) from exc
         self.db.refresh(series)
         return series
+
+    # ------------------------------------------------------------ approval
+
+    FREE_EDITS = ("camera", "start_frame")
+    CONTENT_EDITS = ("location", "actions", "dialogue", "narration", "ambience")
+    BUSY_STATES = ("drafting", "needs_approval", "draft_failed")
+
+    def _shots(self, episode_id: uuid.UUID) -> list[FilmShot]:
+        return list(
+            self.db.scalars(select(FilmShot).where(FilmShot.episode_id == episode_id).order_by(FilmShot.number))
+        )
+
+    def _queue_pictures(self, episode: FilmEpisode) -> None:
+        """Seam for the first-frame pictures (Task 6 fills it in)."""
+
+    def _redraw_shot(self, shot: FilmShot) -> None:
+        """Seam to redraw one first-frame picture (Task 6 fills it in)."""
+
+    def approve_episode(self, episode: FilmEpisode, user) -> FilmEpisode:
+        from app.services.audit import record_audit
+        from app.services.film_rules import has_missing_reference
+
+        if episode.status != "needs_approval":
+            raise ValidationError("Naskah episode ini belum siap disetujui.")
+        shots = self._shots(episode.id)
+        if not shots:
+            raise ValidationError("Episode ini belum punya adegan.")
+        pending = [s.number for s in shots if s.approval == "rewrite_requested"]
+        if pending:
+            raise ValidationError("Adegan " + ", ".join(map(str, pending)) + " masih menunggu ditulis ulang.")
+        flagged = [s.number for s in shots if has_missing_reference([s])]
+        if flagged:
+            raise ValidationError("Masih ada [PERLU RUJUKAN] di adegan " + ", ".join(map(str, flagged)) + ".")
+        for shot in shots:
+            shot.approval = "approved"
+        episode.status = "approved"
+        episode.approved_by_user_id = user.id
+        episode.approved_at = utcnow()
+        record_audit(
+            self.db,
+            action="film.episode_approved",
+            user_id=user.id,
+            business_id=episode.business_id,
+            entity_type="film_episode",
+            entity_id=str(episode.id),
+            details={"number": episode.number, "shots": len(shots)},
+        )
+        self.db.commit()
+        self.db.refresh(episode)
+        try:
+            self._queue_pictures(episode)
+        except Exception:  # noqa: BLE001 - the approval stands; pictures can be retried
+            log.exception("Could not queue the film pictures")
+        self._write_next_after(episode)
+        self.db.refresh(episode)
+        return episode
+
+    def _write_next_after(self, episode: FilmEpisode) -> None:
+        series = self.get_series(episode.series_id)
+        busy = self.db.scalar(
+            select(FilmEpisode.id).where(
+                FilmEpisode.series_id == series.id, FilmEpisode.status.in_(self.BUSY_STATES)
+            )
+        )
+        if busy or series.plan_status != "approved":
+            return
+        try:
+            self.create_next_episode(series)
+        except Exception:  # noqa: BLE001 - the approval already stands
+            self.db.rollback()
+            log.exception("Could not start the next episode")
+
+    def reject_episode(self, episode: FilmEpisode, user, notes: dict[int, str]) -> FilmEpisode:
+        from app.services.film_script import FilmScriptWriter
+
+        if episode.status != "needs_approval":
+            raise ValidationError("Naskah episode ini tidak bisa ditolak pada status sekarang.")
+        notes = {int(k): str(v).strip() for k, v in (notes or {}).items() if str(v).strip()}
+        if not notes:
+            raise ValidationError("Beri catatan untuk minimal satu adegan.")
+        shots = {s.number: s for s in self._shots(episode.id)}
+        unknown = sorted(n for n in notes if n not in shots)
+        if unknown:
+            raise ValidationError("Adegan tidak ditemukan: " + ", ".join(map(str, unknown)))
+        for number, note in notes.items():
+            shots[number].approval = "rewrite_requested"
+            shots[number].owner_note = note[:1000]
+        self.db.commit()
+        # A failure keeps the shots in rewrite_requested and surfaces as a 422 with the reason.
+        FilmScriptWriter(self.db).rewrite_shots(episode.id, sorted(notes))
+        self.db.refresh(episode)
+        return episode
+
+    def edit_shot(self, shot: FilmShot, changes: dict) -> FilmShot:
+        from app.services.film_rules import validate_shots
+
+        allowed = (*self.FREE_EDITS, *self.CONTENT_EDITS)
+        unknown = [k for k in changes if k not in allowed]
+        if unknown:
+            raise ValidationError("Kolom tidak bisa disunting: " + ", ".join(unknown))
+        episode = self.db.get(FilmEpisode, shot.episode_id)
+        if episode.status not in {"needs_approval", "approved", "clips_complete"}:
+            raise ValidationError("Adegan belum bisa disunting pada status episode sekarang.")
+        series = self.get_series(episode.series_id)
+        known = {c.key: c for c in self.characters(series.id)}
+        total = self.db.scalar(select(func.count()).select_from(FilmShot).where(FilmShot.episode_id == episode.id))
+        candidate = {
+            "number": shot.number,
+            "location": shot.location,
+            "characters": list(shot.characters or []),
+            "start_frame": shot.start_frame,
+            "camera": shot.camera,
+            "actions": list(shot.actions or []),
+            "dialogue": shot.dialogue,
+            "narration": shot.narration,
+            "ambience": shot.ambience,
+            "source_ref": shot.source_ref,
+        }
+        for key, value in changes.items():
+            candidate[key] = value.strip() if isinstance(value, str) else value
+        problems = validate_shots(
+            [candidate],
+            known,
+            first_number=shot.number,
+            count=1,
+            frame=shot.number <= 2 or shot.number > total - 2,
+            extra_forbidden=series.extra_forbidden or [],
+        )
+        if problems:
+            raise ValidationError("; ".join(problems[:5]))
+        was_approved = shot.approval == "approved"
+        frame_changed = "start_frame" in changes and candidate["start_frame"] != shot.start_frame
+        content_changed = any(candidate[k] != getattr(shot, k) for k in self.CONTENT_EDITS if k in changes)
+        for key in changes:
+            setattr(shot, key, candidate[key])
+        if content_changed and was_approved:
+            shot.approval = "needs_approval"
+        self.db.commit()
+        self.db.refresh(shot)
+        if frame_changed and was_approved:
+            try:
+                self._redraw_shot(shot)
+            except Exception:  # noqa: BLE001
+                log.exception("Could not queue the picture redraw")
+        return shot
+
+    def approve_shot(self, shot: FilmShot, user) -> FilmShot:
+        from app.services.film_rules import has_missing_reference
+
+        episode = self.db.get(FilmEpisode, shot.episode_id)
+        if episode.status not in {"approved", "clips_complete"} or shot.approval != "needs_approval":
+            raise ValidationError("Adegan ini tidak bisa disetujui sekarang.")
+        if has_missing_reference([shot]):
+            raise ValidationError(f"Masih ada [PERLU RUJUKAN] di adegan {shot.number}.")
+        shot.approval = "approved"
+        self.db.commit()
+        self.db.refresh(shot)
+        return shot
 
     def episode_summaries(self, series_id: uuid.UUID) -> list[dict]:
         episodes = self.db.scalars(
