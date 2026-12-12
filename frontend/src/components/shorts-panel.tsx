@@ -7,7 +7,8 @@ import { Copy, Download, Scissors } from "lucide-react";
 
 import { useToast } from "@/components/providers";
 import { Button } from "@/components/ui";
-import { API_URL, get, post } from "@/lib/api";
+import { get, post } from "@/lib/api";
+import { mediaUrl } from "@/lib/media";
 import { apiErrorMessage } from "@/lib/utils";
 
 type Short = {
@@ -24,10 +25,6 @@ type Short = {
 };
 
 /** Files under /media are served by the API host (same origin in production). */
-function mediaUrl(url: string) {
-  return /^https?:\/\//.test(url) ? url : `${API_URL.replace(/\/api\/v1$/, "")}${url}`;
-}
-
 function clock(seconds: number | null) {
   if (seconds == null) return "";
   const whole = Math.round(seconds);

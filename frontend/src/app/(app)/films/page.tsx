@@ -99,10 +99,10 @@ function ItemForm({
   const set = (name: keyof ItemFields) => (value: string) => setFields((current) => ({ ...current, [name]: value }));
   return (
     <div className="space-y-2 rounded-lg border border-white/8 p-2.5">
-      <Input value={fields.title} onChange={(e) => set("title")(e.target.value)} placeholder="Judul" />
-      <Input value={fields.era} onChange={(e) => set("era")(e.target.value)} placeholder="Masa / era" />
-      <Textarea rows={2} value={fields.summary} onChange={(e) => set("summary")(e.target.value)} placeholder="Ringkasan" />
-      <Input value={fields.source_book} onChange={(e) => set("source_book")(e.target.value)} placeholder="Rujukan kitab" />
+      <Input value={fields.title} onChange={(e) => set("title")(e.target.value)} placeholder="Judul" aria-label="Judul" />
+      <Input value={fields.era} onChange={(e) => set("era")(e.target.value)} placeholder="Masa / era" aria-label="Masa / era" />
+      <Textarea rows={2} value={fields.summary} onChange={(e) => set("summary")(e.target.value)} placeholder="Ringkasan" aria-label="Ringkasan" />
+      <Input value={fields.source_book} onChange={(e) => set("source_book")(e.target.value)} placeholder="Rujukan kitab" aria-label="Rujukan kitab" />
       <div className="flex gap-2">
         <Button size="sm" loading={busy} disabled={!fields.title.trim()} onClick={() => onSubmit(fields)}>
           {submitLabel}
@@ -193,7 +193,7 @@ function PlanPanel({
   const inUse = items.some((item) => item.episode_id);
   const busyEpisode = episodes.some((ep) => ep.status === "drafting" || ep.status === "needs_approval");
   const hasUnplanned = items.some((item) => !item.episode_id);
-  const canWrite = !inUse && status !== "drafting";
+  const canWrite = !inUse && status !== "drafting" && status !== "draft_failed";
 
   return (
     <div className="space-y-3 rounded-xl border border-white/8 p-3">
@@ -248,7 +248,7 @@ function PlanPanel({
                       <p className="text-[10px] text-slate-500">{item.source_book}</p>
                     </div>
                     {locked ? (
-                      <Lock className="mt-0.5 size-3.5 shrink-0 text-slate-500" aria-label="Terkunci" />
+                      <Lock role="img" className="mt-0.5 size-3.5 shrink-0 text-slate-500" aria-label="Terkunci" />
                     ) : (
                       <div className="flex shrink-0 gap-0.5">
                         <Button
@@ -437,6 +437,7 @@ function SeriesList() {
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Judul seri baru"
+            aria-label="Judul seri baru"
           />
           <Button loading={create.isPending} disabled={!title.trim() || !businessId} onClick={() => create.mutate()}>
             <Plus className="size-4" /> Buat seri

@@ -19,15 +19,11 @@ function clock(seconds: number) {
 }
 
 function needsReference(shot: FilmShot) {
-  const text = [
-    shot.location,
-    shot.camera,
-    shot.narration,
-    shot.source_ref,
-    shot.dialogue?.line ?? "",
-    ...shot.actions.map((action) => action.text),
-  ].join("\n");
-  return text.includes(MISSING_REF);
+  // Same fields and case-insensitive match as the backend's has_missing_reference.
+  const marker = MISSING_REF.toLowerCase();
+  return [shot.narration, shot.dialogue?.line ?? "", shot.source_ref].some((text) =>
+    (text ?? "").toLowerCase().includes(marker),
+  );
 }
 
 export function FilmScriptReview({ episode }: { episode: FilmEpisode }) {
@@ -83,14 +79,14 @@ export function FilmScriptReview({ episode }: { episode: FilmEpisode }) {
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead>
               <tr className="border-b border-white/8 text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                <th className="py-2 pr-2 font-medium">No</th>
-                <th className="py-2 pr-2 font-medium">Waktu</th>
-                <th className="py-2 pr-2 font-medium">Lokasi</th>
-                <th className="py-2 pr-2 font-medium">Aksi</th>
-                <th className="py-2 pr-2 font-medium">Dialog</th>
-                <th className="py-2 pr-2 font-medium">Narasi</th>
-                <th className="py-2 pr-2 font-medium">Rujukan</th>
-                <th className="py-2 font-medium">Catatan</th>
+                <th scope="col" className="py-2 pr-2 font-medium">No</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Waktu</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Lokasi</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Aksi</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Dialog</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Narasi</th>
+                <th scope="col" className="py-2 pr-2 font-medium">Rujukan</th>
+                <th scope="col" className="py-2 font-medium">Catatan</th>
               </tr>
             </thead>
             <tbody>

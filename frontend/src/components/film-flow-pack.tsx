@@ -8,16 +8,12 @@ import { useRef, useState } from "react";
 
 import { useToast } from "@/components/providers";
 import { Badge, Button, Card, CardHeader, Input, Progress, Textarea } from "@/components/ui";
-import { API_URL, get, patch, post, postBinary } from "@/lib/api";
+import { get, patch, post, postBinary } from "@/lib/api";
+import { mediaUrl } from "@/lib/media";
 import type { FilmEpisode, FilmPack, FilmPackShot, FilmShot } from "@/lib/film-types";
 import { apiErrorMessage } from "@/lib/utils";
 
-/** Stored asset URLs look like `/media/...` and are served from the API origin, not under `/api/v1`. */
-export function mediaUrl(url: string | null | undefined) {
-  if (!url) return "";
-  if (/^https?:\/\//.test(url)) return url;
-  return `${API_URL.replace(/\/api\/v1$/, "")}${url}`;
-}
+const MAX_CLIP_BYTES = 80 * 1024 * 1024;
 
 function ShotEditor({ shot, onDone }: { shot: FilmShot; onDone: () => void }) {
   const { toast } = useToast();
@@ -87,7 +83,10 @@ function ShotCard({
   const approved = pack.approval === "approved";
 
   const upload = useMutation({
-    mutationFn: (file: File) => postBinary(`/films/shots/${pack.id}/clip`, file, file.type || "video/mp4"),
+    mutationFn: async (file: File) => {
+      if (file.size > MAX_CLIP_BYTES) throw new Error("Berkas terlalu besar (maksimal 80 MB).");
+      return postBinary(`/films/shots/${pack.id}/clip`, file, file.type || "video/mp4");
+    },
     onSuccess: async () => {
       toast({ title: `Klip adegan ${pack.number} terunggah`, tone: "success" });
       await refresh();
