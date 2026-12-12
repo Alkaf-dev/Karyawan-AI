@@ -18,6 +18,10 @@ from app.models.user import User
 
 log = logging.getLogger(__name__)
 
+# httpx logs full request URLs at INFO, and the Telegram URL contains the bot token.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
 CODE_ALPHABET = string.ascii_uppercase + string.digits
 CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=30)
@@ -91,29 +95,33 @@ class TelegramService:
             self.db.rollback()
             return 0
         handled = 0
+        replies: list[str] = []
         for update in updates:
             state.update_offset = max(state.update_offset, int(update.get("update_id", 0)) + 1)
-            if self._handle(update.get("message") or {}):
+            chat = self._handle(update.get("message") or {})
+            if chat:
                 handled += 1
+                replies.append(chat)
         self.db.commit()
+        for chat in replies:  # reply only once the link is saved
+            self.send(chat, LINKED_REPLY)
         return handled
 
-    def _handle(self, message: dict) -> bool:
+    def _handle(self, message: dict) -> str | None:
         text = (message.get("text") or "").strip()
         chat_id = (message.get("chat") or {}).get("id")
         parts = text.split()
         if chat_id is None or len(parts) != 2 or parts[0].split("@")[0] != "/start":
-            return False
+            return None
         link = self.db.scalar(select(TelegramLink).where(TelegramLink.link_code == parts[1].upper()))
         if link is None or link.code_expires_at is None or _aware(link.code_expires_at) < utcnow():
-            return False
+            return None
         link.chat_id = str(chat_id)
         link.linked_at = utcnow()
         link.link_code = None
         link.code_expires_at = None
         self.db.flush()
-        self.send(str(chat_id), LINKED_REPLY)
-        return True
+        return str(chat_id)
 
     def chat_ids_for_business(self, business_id: uuid.UUID) -> list[str]:
         owner_id = self.db.scalar(select(Business.owner_id).where(Business.id == business_id))

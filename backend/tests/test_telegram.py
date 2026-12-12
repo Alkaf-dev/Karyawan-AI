@@ -227,3 +227,35 @@ def test_reminders_survive_missing_or_failing_telegram(client, owner_headers, bu
     assert calls
     messages = [n.message for n in _owner_notifications(business["id"])]
     assert "telegram rusak" in messages and len(messages) == 3
+
+
+def test_token_never_reaches_the_logs(monkeypatch, caplog):
+    import logging
+
+    import httpx
+
+    monkeypatch.setattr(settings, "telegram_bot_token", "SECRETTOKEN123")
+
+    def post(url, json=None, timeout=None, **kw):
+        with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True}))) as c:
+            return c.post(url, json=json)
+
+    monkeypatch.setattr("app.services.telegram.httpx.post", post)
+    caplog.set_level(logging.INFO)
+    db = SessionLocal()
+    try:
+        assert TelegramService(db).send("1", "halo") is True
+    finally:
+        db.close()
+    assert "SECRETTOKEN123" not in caplog.text
+
+
+def test_notify_owner_without_owner_still_creates_notification():
+    missing = uuid.uuid4()
+    db = SessionLocal()
+    try:
+        notify_owner(db, missing, "tanpa pemilik")
+        rows = list(db.scalars(select(Notification).where(Notification.business_id == missing)))
+    finally:
+        db.close()
+    assert [(r.message, r.user_id) for r in rows] == [("tanpa pemilik", None)]
