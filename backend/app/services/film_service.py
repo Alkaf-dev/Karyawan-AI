@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError, ValidationError
@@ -529,9 +530,23 @@ class FilmService:
                     .limit(settings.film_daily_clips)
                 )
             )
+            if not picked:
+                return []  # nothing to store: a later call today can still pick once shots are approved
             self.db.add(FilmQuota(business_id=business_id, day=day, shot_ids=[str(s.id) for s in picked]))
-            self.db.commit()
+            try:
+                self.db.commit()
+            except IntegrityError:  # a concurrent call stored the row first; use theirs
+                self.db.rollback()
+                row = self.db.scalar(
+                    select(FilmQuota).where(FilmQuota.business_id == business_id, FilmQuota.day == day)
+                )
+                if row is None:
+                    raise
+                return self._quota_shots(row)
             return picked
+        return self._quota_shots(row)
+
+    def _quota_shots(self, row: FilmQuota) -> list[FilmShot]:
         ids = [uuid.UUID(str(i)) for i in (row.shot_ids or [])]
         if not ids:
             return []

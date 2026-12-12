@@ -538,3 +538,68 @@ def test_last_clip_completes_the_episode(client, owner_headers, business, monkey
     assert _episode(client, owner_headers, episode["id"])["status"] == "approved"
     assert _upload(client, owner_headers, shots[-1]["id"], MP4).status_code == 200
     assert _episode(client, owner_headers, episode["id"])["status"] == "clips_complete"
+
+
+# ------------------------------------------------------------- Task 7 fix round 1
+
+
+def test_empty_quota_is_not_stored_and_picks_up_later(client, owner_headers, business, monkeypatch):
+    from app.models.film import FilmQuota
+
+    series, episode = _drafted(client, owner_headers, business, monkeypatch)
+    today = f"/api/v1/films/today?business_id={business['id']}"
+    assert client.get(today, headers=owner_headers).json() == {"shots": []}
+    db = SessionLocal()
+    try:
+        assert not db.scalars(select(FilmQuota).where(FilmQuota.business_id == uuid.UUID(business["id"]))).all()
+    finally:
+        db.close()
+    queue.extend(_clean_run())
+    assert _approve(client, owner_headers, episode["id"]).status_code == 200
+    assert len(client.get(today, headers=owner_headers).json()["shots"]) == 5
+
+
+def test_quota_race_loser_uses_the_stored_row(client, owner_headers, business, monkeypatch):
+    from app.models.film import FilmQuota
+    from app.services.film_service import FilmService, wib_today
+
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    bid = uuid.UUID(business["id"])
+    day = wib_today()
+    db = SessionLocal()
+    try:
+        winner_shot = db.scalar(
+            select(FilmShot).where(FilmShot.episode_id == uuid.UUID(episode["id"]), FilmShot.number == 7)
+        )
+        winner_id = winner_shot.id
+        service = FilmService(db)
+        real = db.scalar
+        state = {"first": True}
+
+        def racing(stmt, *a, **k):
+            result = real(stmt, *a, **k)
+            if state["first"]:  # the winner commits between our read and our insert
+                state["first"] = False
+                other = SessionLocal()
+                try:
+                    other.add(FilmQuota(business_id=bid, day=day, shot_ids=[str(winner_id)]))
+                    other.commit()
+                finally:
+                    other.close()
+            return result
+
+        monkeypatch.setattr(db, "scalar", racing)
+        assert [s.id for s in service.today_quota(bid, day)] == [winner_id]
+    finally:
+        db.close()
+
+
+def test_clip_upload_refuses_huge_content_length(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    shot_id = _episode(client, owner_headers, episode["id"])["shots"][0]["id"]
+    r = client.post(
+        f"/api/v1/films/shots/{shot_id}/clip",
+        headers={**owner_headers, "Content-Length": str(90 * 1024 * 1024)},
+        content=MP4,
+    )
+    assert r.status_code == 422

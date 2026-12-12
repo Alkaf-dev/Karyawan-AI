@@ -12,7 +12,7 @@ from app.core.errors import NotFoundError, ValidationError
 from app.core.deps import CurrentUser, DB, require_business_access
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.film_rules import build_flow_prompt
-from app.services.film_service import FilmService
+from app.services.film_service import MAX_CLIP_BYTES, FilmService
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["films"])
@@ -372,6 +372,9 @@ def get_pack(episode_id: uuid.UUID, user: CurrentUser, db: DB):
 @router.post("/films/shots/{shot_id}/clip")
 async def upload_clip(shot_id: uuid.UUID, request: Request, user: CurrentUser, db: DB):
     service, shot = _shot_for(db, user, shot_id)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_CLIP_BYTES:
+        raise ValidationError("Berkas terlalu besar (maksimal 80 MB).")
     data = await request.body()
     if not data:
         raise ValidationError("Kirim berkas klip MP4 sebagai isi permintaan.")
