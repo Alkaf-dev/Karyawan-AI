@@ -7,6 +7,7 @@ import {
   Bot,
   BriefcaseBusiness,
   Building2,
+  Clapperboard,
   CheckSquare,
   ChevronDown,
   Command,
@@ -60,6 +61,7 @@ const navGroups: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/research", label: "Research", icon: FileSearch },
       { href: "/content", label: "Content Studio", icon: PenTool },
+      { href: "/films", label: "Film Sirah", icon: Clapperboard },
       { href: "/social", label: "Social Channels", icon: Share2 },
       { href: "/monetization", label: "Revenue", icon: DollarSign },
     ],
@@ -82,6 +84,7 @@ const titleMap: Record<string, string> = {
   "/approvals": "Approvals",
   "/research": "Research intelligence",
   "/content": "Content studio",
+  "/films": "Film Sirah",
   "/social": "Social channels",
   "/monetization": "Revenue engine",
   "/settings": "Settings",

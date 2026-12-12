@@ -20,6 +20,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 
 import { useAuth, useBusiness, useToast } from "@/components/providers";
+import { TelegramLinkCard } from "@/components/telegram-link-card";
 import {
   Badge,
   Button,
@@ -190,6 +191,8 @@ function IntegrationsContent() {
           </Link>
         }
       />
+
+      <TelegramLinkCard />
 
       {callback ? (
         <div
