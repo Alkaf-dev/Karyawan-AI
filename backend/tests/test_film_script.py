@@ -274,6 +274,42 @@ def test_unapproved_shots_have_no_flow_prompt(client, owner_headers, business, m
     assert "No music." in shots[0]["flow_prompt"] and shots[1]["flow_prompt"] is None
 
 
+def test_banned_companion_in_outline_is_reasked(client, owner_headers, business, monkeypatch):
+    bad = _outline()
+    bad["characters"] = [{"key": "NABI_IBRAHIM", "name": "Ibrahim", "description": "man"}]
+    _fake(monkeypatch, [bad, *_clean_run()])
+    series = _approved_series(client, owner_headers, business)
+    response = _next(client, owner_headers, series["id"])
+    episode = _episode(client, owner_headers, response.json()["id"])
+    assert episode["status"] == "needs_approval"
+    assert "NABI_IBRAHIM" in prompts[1] and "tidak boleh tampil" in prompts[1]
+
+
+def test_malformed_outline_is_reasked_not_crashed(client, owner_headers, business, monkeypatch):
+    bad = _outline()
+    bad["characters"] = "ABU_BAKR"
+    _fake(monkeypatch, [bad, *_clean_run()])
+    series = _approved_series(client, owner_headers, business)
+    episode = _episode(client, owner_headers, _next(client, owner_headers, series["id"]).json()["id"])
+    assert episode["status"] == "needs_approval"
+
+
+def test_stuck_drafting_episode_can_be_regenerated(client, owner_headers, business, monkeypatch):
+    _fake(monkeypatch, [ProviderBusyError("x until 14:00")])
+    series = _approved_series(client, owner_headers, business)
+    first = _next(client, owner_headers, series["id"]).json()
+    db = SessionLocal()
+    try:
+        db.get(FilmEpisode, uuid.UUID(first["id"])).status = "drafting"
+        db.commit()
+    finally:
+        db.close()
+    queue.extend(_clean_run())
+    again = client.post(f"/api/v1/films/episodes/{first['id']}/regenerate", headers=owner_headers)
+    assert again.status_code in (200, 202), again.text
+    assert _episode(client, owner_headers, first["id"])["status"] == "needs_approval"
+
+
 def test_next_episode_is_refused_while_one_is_drafting(client, owner_headers, business, monkeypatch):
     _fake(monkeypatch, [_outline(), _part(1, 2, True), ProviderBusyError("x until 14:00")])
     series = _approved_series(client, owner_headers, business)

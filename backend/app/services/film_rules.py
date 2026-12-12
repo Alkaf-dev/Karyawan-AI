@@ -52,6 +52,14 @@ def _forbidden_regex(terms: Iterable[str]) -> re.Pattern | None:
     return re.compile(r"\b(?:" + "|".join(parts) + r")" + _SUFFIX + r"\b", re.IGNORECASE)
 
 
+def forbidden_terms_in(text: str, extra_forbidden: Sequence[str] = ()) -> list[str]:
+    """Banned on-screen names found in `text` (underscores count as spaces, so NABI_IBRAHIM matches)."""
+    pattern = _forbidden_regex([*FORBIDDEN_ON_SCREEN, *extra_forbidden])
+    if not pattern or not isinstance(text, str):
+        return []
+    return [m.group(0) for m in pattern.finditer(text.replace("_", " "))]
+
+
 def _text(value) -> str:
     return value if isinstance(value, str) else ""
 
@@ -128,6 +136,13 @@ def validate_shots(
                 problems.append(f"{label}: tokoh {key} tidak dikenal")
         if speaker and speaker not in characters:
             problems.append(f"{label}: pembicara {speaker} tidak dikenal")
+        for key in dict.fromkeys(keys):
+            known = characters.get(key)
+            if known is None:
+                continue
+            hits = forbidden_terms_in(f"{key} {known.name} {known.description}", extra_forbidden)
+            if hits:
+                problems.append(f"{label}: tokoh {key} memuat '{hits[0]}' yang tidak boleh tampil di layar")
 
         if frame:
             if not keys or not set(keys) <= FRAME_KEYS:

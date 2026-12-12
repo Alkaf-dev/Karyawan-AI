@@ -76,6 +76,11 @@ class FilmService:
             raise ValidationError("Character key must be UPPER_SNAKE (letters, digits, underscore), max 40.")
         if kind not in CHARACTER_KINDS:
             raise ValidationError("Character kind must be frame, companion or ordinary.")
+        from app.services.film_rules import forbidden_terms_in
+
+        hits = forbidden_terms_in(f"{key} {name} {description}", series.extra_forbidden or [])
+        if hits:
+            raise ValidationError(f"Tokoh memuat '{hits[0]}' yang tidak boleh tampil di layar.")
         exists = self.db.scalar(
             select(FilmCharacter.id).where(FilmCharacter.series_id == series.id, FilmCharacter.key == key)
         )

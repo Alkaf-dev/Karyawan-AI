@@ -192,3 +192,17 @@ def test_helpers():
     shot = _shot()
     assert picture_prompt(_series(), _chars(), shot).endswith(", all characters faceless, no text")
     assert "character turnaround sheet" in sheet_prompt(_series(), _chars()["GURU"])
+
+
+def test_on_screen_characters_are_screened_for_banned_names():
+    from app.services.film_rules import forbidden_terms_in
+
+    assert forbidden_terms_in("NABI_IBRAHIM") == ["NABI"] or forbidden_terms_in("NABI_IBRAHIM")
+    assert forbidden_terms_in("old guide, brown cloak") == []
+    chars = _chars()
+    chars["SESEORANG"] = FilmCharacter(key="SESEORANG", name="Seseorang", kind="companion", description="Ismail the boy")
+    chars["NABI_X"] = FilmCharacter(key="NABI_X", name="X", kind="companion", description="man")
+    for key in ("SESEORANG", "NABI_X"):
+        problems = validate_shots([_dict(_shot(characters=[key], dialogue=None))], chars,
+                                  first_number=1, count=1, frame=False)
+        assert any("tidak boleh tampil" in p and key in p for p in problems), problems

@@ -18,6 +18,7 @@ from app.services.film_rules import (
     MAX_DIALOGUE_WORDS,
     MAX_NARRATION_WORDS,
     MISSING_REF,
+    forbidden_terms_in,
     SHOT_SECONDS,
     validate_shots,
 )
@@ -108,7 +109,7 @@ class FilmScriptWriter:
         outline = self._ask(
             business,
             lambda problem: self._outline_prompt(series, item, list(stored.values()), count, problem),
-            lambda data: self._parse_outline(data, count),
+            lambda data: self._parse_outline(data, count, series.extra_forbidden or []),
             max_tokens=4000,
         )
         known = dict(stored)
@@ -177,8 +178,10 @@ class FilmScriptWriter:
 
     # ------------------------------------------------------------ outline
 
-    def _parse_outline(self, data: dict, count: int) -> dict:
+    def _parse_outline(self, data: dict, count: int, extra_forbidden=()) -> dict:
         problems: list[str] = []
+        if not isinstance(data, dict):
+            raise _Invalid(["balasan harus berupa objek JSON"])
         raw_parts = data.get("parts")
         parts: list[dict] = []
         if not isinstance(raw_parts, list) or len(raw_parts) < 3:
@@ -212,19 +215,25 @@ class FilmScriptWriter:
         parts[-1].update(title=CLOSING, frame=True)
 
         characters: list[dict] = []
-        for entry in data.get("characters") or []:
+        raw_characters = data.get("characters") or []
+        if not isinstance(raw_characters, list):
+            raise _Invalid(["'characters' harus berupa daftar"])
+        banned: list[str] = []
+        for entry in raw_characters:
             if not isinstance(entry, dict):
                 continue
             key = _text(entry.get("key")).upper()
             if not _KEY_RE.match(key) or key in {"UMAR", "KAKEK"}:
                 continue
-            characters.append(
-                {
-                    "key": key,
-                    "name": _text(entry.get("name"), 120) or key.title(),
-                    "description": _text(entry.get("description")),
-                }
-            )
+            name = _text(entry.get("name"), 120) or key.title()
+            description = _text(entry.get("description"))
+            hits = forbidden_terms_in(f"{key} {name} {description}", extra_forbidden)
+            if hits:
+                banned.append(f"tokoh {key} memuat '{hits[0]}' yang tidak boleh tampil di layar")
+                continue
+            characters.append({"key": key, "name": name, "description": description})
+        if banned:
+            raise _Invalid(banned)
         return {
             "title": _text(data.get("title"), 300),
             "lesson": _text(data.get("lesson"), 500),
@@ -270,7 +279,7 @@ class FilmScriptWriter:
             episode = self.db.get(FilmEpisode, earlier.episode_id) if earlier.episode_id else None
             if episode and episode.status in APPROVED_STATES and episode.lesson:
                 title = episode.title or earlier.title
-                lines.append(f"{earlier.position}. {title} - lesson: {episode.lesson}")
+                lines.append(f"{earlier.position}. {title} - {earlier.summary} Lesson: {episode.lesson}")
             else:
                 lines.append(f"{earlier.position}. {earlier.title} - {earlier.summary}")
         return "\n".join(lines)
@@ -339,7 +348,7 @@ class FilmScriptWriter:
         return text
 
     def _parse_part(self, data: dict, known: dict, series: FilmSeries, part: dict, first: int) -> list[dict]:
-        raw = data.get("shots")
+        raw = data.get("shots") if isinstance(data, dict) else None
         if not isinstance(raw, list):
             raise _Invalid(["balasan harus berisi daftar 'shots'"])
         problems = validate_shots(

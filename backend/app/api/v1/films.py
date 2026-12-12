@@ -8,9 +8,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.core.errors import ValidationError
+from app.core.errors import NotFoundError, ValidationError
 from app.core.deps import CurrentUser, DB, require_business_access
-from app.core.errors import NotFoundError
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.film_rules import build_flow_prompt
 from app.services.film_service import FilmService
@@ -254,7 +253,7 @@ def next_episode(series_id: uuid.UUID, user: CurrentUser, db: DB):
 @router.post("/films/episodes/{episode_id}/regenerate")
 def regenerate_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     service, episode = _episode_for(db, user, episode_id, "manager")
-    if episode.status not in {"draft_failed", "needs_approval"}:
+    if episode.status not in {"drafting", "draft_failed", "needs_approval"}:
         raise ValidationError("Naskah episode ini tidak bisa ditulis ulang pada status sekarang.")
     episode.status = "drafting"
     episode.error = ""
