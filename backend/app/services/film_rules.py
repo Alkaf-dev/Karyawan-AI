@@ -20,6 +20,8 @@ FORBIDDEN_ON_SCREEN: tuple[str, ...] = (
     "hajar", "hagar", "sarah", "abdullah bin abdul muthalib", "aminah", "khadijah",
     "aisyah", "aishah", "hafsah", "fatimah", "zainab", "ummu salamah", "hasan",
     "husain", "ali bin abi thalib",
+    "muhamad", "ishak", "ismael", "yakub", "sara", "aisha", "khadija", "fatima",
+    "husein", "husayn", "hussein",
 )
 
 RULES_LINE = (
@@ -39,12 +41,19 @@ def _get(shot, name, default=None):
     return getattr(shot, name, default)
 
 
+_SUFFIX = r"(?:'s|’s|s|-?nya)?"
+
+
 def _forbidden_regex(terms: Iterable[str]) -> re.Pattern | None:
-    cleaned = [t.strip().lower() for t in terms if t and t.strip()]
+    cleaned = [t.strip().lower() for t in terms if isinstance(t, str) and t.strip()]
     if not cleaned:
         return None
     parts = [r"\s+".join(re.escape(w) for w in t.split()) for t in cleaned]
-    return re.compile(r"\b(?:" + "|".join(parts) + r")\b", re.IGNORECASE)
+    return re.compile(r"\b(?:" + "|".join(parts) + r")" + _SUFFIX + r"\b", re.IGNORECASE)
+
+
+def _text(value) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def validate_shots(
@@ -62,32 +71,62 @@ def validate_shots(
     forbidden = _forbidden_regex([*FORBIDDEN_ON_SCREEN, *extra_forbidden])
 
     for index, shot in enumerate(shots):
-        number = _get(shot, "number")
         expected = first_number + index
-        label = f"adegan {number if number is not None else expected}"
+        label = f"adegan {expected}"
+        if not isinstance(shot, (dict, FilmShot)):
+            problems.append(f"{label}: data adegan tidak valid")
+            continue
+        number = _get(shot, "number")
         if number != expected:
             problems.append(f"{label}: nomor seharusnya {expected}")
 
-        # actions: contiguous 0 -> 8
-        actions = _get(shot, "actions") or []
-        cursor = 0
-        ok = bool(actions)
-        for act in actions:
-            a, b = act.get("from"), act.get("to")
-            if not isinstance(a, int) or not isinstance(b, int) or a != cursor or b <= a:
-                ok = False
-                break
-            cursor = b
-        if not ok or cursor != SHOT_SECONDS:
-            problems.append(f"{label}: aksi harus berurutan dari 0 sampai {SHOT_SECONDS} detik")
+        # actions: list of dicts, contiguous 0 -> 8, each with text
+        actions = _get(shot, "actions")
+        texts: list[str] = []
+        if not isinstance(actions, list) or not actions or not all(isinstance(a, dict) for a in actions):
+            problems.append(f"{label}: aksi tidak valid")
+        else:
+            cursor = 0
+            ok = True
+            for act in actions:
+                a, b = act.get("from"), act.get("to")
+                if (
+                    isinstance(a, bool) or isinstance(b, bool)
+                    or not isinstance(a, int) or not isinstance(b, int)
+                    or a != cursor or b <= a
+                ):
+                    ok = False
+                    break
+                cursor = b
+            if not ok or cursor != SHOT_SECONDS:
+                problems.append(f"{label}: aksi harus berurutan dari 0 sampai {SHOT_SECONDS} detik")
+            for act in actions:
+                text = act.get("text")
+                if not isinstance(text, str) or not text.strip():
+                    problems.append(f"{label}: teks aksi kosong")
+                    break
+            texts = [t for t in (act.get("text") for act in actions) if isinstance(t, str)]
 
-        keys = list(_get(shot, "characters") or [])
+        raw_keys = _get(shot, "characters")
+        if not isinstance(raw_keys, list) or not all(isinstance(k, str) for k in raw_keys):
+            problems.append(f"{label}: daftar tokoh tidak valid")
+            keys: list[str] = []
+        else:
+            keys = raw_keys
         dialogue = _get(shot, "dialogue")
-        speaker = (dialogue or {}).get("speaker") if dialogue else None
+        speaker = ""
+        line = ""
+        if dialogue is not None and not isinstance(dialogue, dict):
+            problems.append(f"{label}: dialog tidak valid")
+        elif dialogue is not None:
+            speaker, tone, line = dialogue.get("speaker"), dialogue.get("tone"), dialogue.get("line")
+            if not all(isinstance(v, str) and v.strip() for v in (speaker, tone, line)):
+                problems.append(f"{label}: dialog harus punya pembicara, nada, dan kalimat")
+                speaker, line = _text(speaker), _text(line)
         for key in keys:
             if key not in characters:
                 problems.append(f"{label}: tokoh {key} tidak dikenal")
-        if dialogue and speaker not in characters:
+        if speaker and speaker not in characters:
             problems.append(f"{label}: pembicara {speaker} tidak dikenal")
 
         if frame:
@@ -101,31 +140,32 @@ def validate_shots(
 
         if forbidden:
             fields = [
-                ("start_frame", _get(shot, "start_frame") or ""),
-                ("camera", _get(shot, "camera") or ""),
-                ("location", _get(shot, "location") or ""),
-                ("aksi", " ".join(str(a.get("text", "")) for a in actions)),
-                ("pembicara", speaker or ""),
-            ]
+                ("start_frame", _text(_get(shot, "start_frame"))),
+                ("camera", _text(_get(shot, "camera"))),
+                ("location", _text(_get(shot, "location"))),
+                ("pembicara", speaker),
+            ] + [("aksi", t) for t in texts]
             for field, text in fields:
                 match = forbidden.search(text)
                 if match:
                     problems.append(f"{label}: '{match.group(0)}' tidak boleh tampil di layar ({field})")
 
-        if dialogue and count_words(dialogue.get("line", "")) > MAX_DIALOGUE_WORDS:
+        if count_words(line) > MAX_DIALOGUE_WORDS:
             problems.append(f"{label}: dialog lebih dari {MAX_DIALOGUE_WORDS} kata")
-        if count_words(_get(shot, "narration") or "") > MAX_NARRATION_WORDS:
+        if count_words(_text(_get(shot, "narration"))) > MAX_NARRATION_WORDS:
             problems.append(f"{label}: narasi lebih dari {MAX_NARRATION_WORDS} kata")
-        if not (_get(shot, "source_ref") or "").strip():
+        if not _text(_get(shot, "source_ref")).strip():
             problems.append(f"{label}: sumber (source_ref) kosong")
     return problems
 
 
 def has_missing_reference(shots: Iterable[FilmShot | dict]) -> bool:
+    marker = MISSING_REF.lower()
     for shot in shots:
-        dialogue = _get(shot, "dialogue") or {}
-        texts = [_get(shot, "narration") or "", dialogue.get("line", "") or "", _get(shot, "source_ref") or ""]
-        if any(MISSING_REF in t for t in texts):
+        dialogue = _get(shot, "dialogue")
+        line = dialogue.get("line") if isinstance(dialogue, dict) else ""
+        texts = [_text(_get(shot, "narration")), _text(line), _text(_get(shot, "source_ref"))]
+        if any(marker in t.lower() for t in texts):
             return True
     return False
 

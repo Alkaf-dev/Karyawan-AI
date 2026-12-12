@@ -77,15 +77,30 @@ def test_prompt_without_dialogue_has_no_dialogue_line():
     assert "AUDIO: wind in the desert. No music." in text
 
 
+
+
+def _msgs(problems):
+    return " | ".join(problems)
+
+
+def _raw(**kw):
+    """Validate one shot built as a dict, allowing malformed values."""
+    data = _dict(_shot())
+    data.update(kw)
+    return validate_shots([data], _chars(), first_number=1, count=1, frame=False)
+
+
 def test_validator_flags_forbidden_and_long_lines():
     problems = _validate([_shot(start_frame="the Prophet walks")])
-    assert len(problems) == 1 and "adegan 1" in problems[0]
-    assert any("narasi" in p for p in _validate([_shot(narration=" ".join(["kata"] * 19))]))
+    assert len(problems) == 1 and "adegan 1" in problems[0] and "Prophet" in problems[0]
+    assert any("adegan 1: narasi lebih dari 18 kata" in p for p in _validate([_shot(narration=" ".join(["kata"] * 19))]))
     long_line = " ".join(["kata"] * 16)
-    assert any("dialog" in p for p in _validate(
+    assert any("dialog lebih dari 15 kata" in p for p in _validate(
         [_shot(dialogue={"speaker": "GURU", "tone": "calm", "line": long_line})]))
-    assert _validate([_shot(dialogue={"speaker": "NOBODY", "tone": "calm", "line": "halo"})])
-    assert _validate([_shot(actions=[{"from": 0, "to": 3, "text": "a"}, {"from": 3, "to": 6, "text": "b"}])])
+    assert "pembicara NOBODY tidak dikenal" in _msgs(
+        _validate([_shot(dialogue={"speaker": "NOBODY", "tone": "calm", "line": "halo"})]))
+    assert "aksi harus berurutan dari 0 sampai 8" in _msgs(
+        _validate([_shot(actions=[{"from": 0, "to": 3, "text": "a"}, {"from": 3, "to": 6, "text": "b"}])]))
 
 
 def test_validator_accepts_a_clean_part():
@@ -94,39 +109,82 @@ def test_validator_accepts_a_clean_part():
 
 
 def test_validator_flags_count_numbering_and_gaps():
-    assert _validate([_shot(1)], count=2)
-    assert _validate([_shot(5)], first_number=1)
+    assert "jumlah adegan 1, seharusnya 2" in _msgs(_validate([_shot(1)], count=2))
+    assert "nomor seharusnya 1" in _msgs(_validate([_shot(5)], first_number=1))
     gap = [{"from": 0, "to": 3, "text": "a"}, {"from": 4, "to": 8, "text": "b"}]
-    assert _validate([_shot(actions=gap)])
-    assert _validate([_shot(source_ref="")])
-    assert _validate([_shot(characters=["GHOST"])])
+    assert "aksi harus berurutan" in _msgs(_validate([_shot(actions=gap)]))
+    assert "source_ref" in _msgs(_validate([_shot(source_ref="")]))
+    assert "tokoh GHOST tidak dikenal" in _msgs(_validate([_shot(characters=["GHOST"])]))
 
 
 def test_frame_and_story_shots_keep_their_casts():
     frame_ok = _shot(characters=["UMAR", "KAKEK"], dialogue={"speaker": "UMAR", "tone": "soft", "line": "Kek?"})
     assert _validate([frame_ok], frame=True) == []
-    assert _validate([_shot(characters=["UMAR", "ABU_BAKR"], dialogue=None)], frame=True)
-    assert _validate([_shot(characters=[], dialogue=None)], frame=True)
+    # ABU_BAKR is a known character, so only the frame-cast rule can fire
+    msgs = _msgs(_validate([_shot(characters=["UMAR", "ABU_BAKR"], dialogue=None)], frame=True))
+    assert "adegan bingkai hanya boleh berisi UMAR dan KAKEK" in msgs
+    assert "tidak dikenal" not in msgs
+    assert "adegan bingkai hanya boleh" in _msgs(_validate([_shot(characters=[], dialogue=None)], frame=True))
     story_talk = _shot(characters=["GURU"], dialogue={"speaker": "UMAR", "tone": "soft", "line": "Kek?"})
-    assert _validate([story_talk], frame=False)
-    assert _validate([_shot(characters=["UMAR"], dialogue=None)], frame=False)
+    assert "UMAR dan KAKEK tidak boleh muncul di adegan cerita" in _msgs(_validate([story_talk], frame=False))
+    assert "UMAR dan KAKEK tidak boleh muncul" in _msgs(
+        _validate([_shot(characters=["UMAR"], dialogue=None)], frame=False))
 
 
 def test_prophets_and_their_families_are_banned_on_screen():
     for name in ("Ibrahim", "Hajar"):
-        assert _validate([_shot(start_frame=f"{name} stands by the tent")])
-    assert _validate([_shot(start_frame="Zaid waits")], extra_forbidden=["Zaid"])
-    assert _validate([_shot(actions=[{"from": 0, "to": 8, "text": "Ali bin Abi Thalib sleeps"}])])
+        assert name in _msgs(_validate([_shot(start_frame=f"{name} stands by the tent")]))
+    assert "Zaid" in _msgs(_validate([_shot(start_frame="Zaid waits")], extra_forbidden=["Zaid"]))
+    assert "Ali bin Abi Thalib" in _msgs(
+        _validate([_shot(actions=[{"from": 0, "to": 8, "text": "Ali bin Abi Thalib sleeps"}])]))
     ok = _shot(narration="Nabi Ibrahim dan Hajar berdoa dan Zaid menunggu")
     assert _validate([ok], extra_forbidden=["Zaid"]) == []
     assert _validate([_shot(start_frame="a hasanah of grain")]) == []
+
+
+def test_suffix_plural_and_spelling_variants_are_caught():
+    for text in ("the prophets gather", "the Prophet's tent", "the Prophet’s tent", "Ibrahimnya berdiri",
+                 "nabinya duduk", "rasulnya pergi", "rasul-nya pergi", "Muhamad walks", "Ishak waits",
+                 "Husein runs", "Khadija sits", "Aisha speaks", "Fatima smiles"):
+        problems = _validate([_shot(start_frame=text)])
+        assert len(problems) == 1 and "tidak boleh tampil di layar" in problems[0], text
+    assert _validate([_shot(start_frame="Zaidnya waits")], extra_forbidden=["Zaid"])
+    assert _validate([_shot(start_frame="a hasanah, sarapan, nabilah")]) == []
+
+
+def test_action_texts_are_scanned_separately():
+    actions = [{"from": 0, "to": 4, "text": "they greet the na"}, {"from": 4, "to": 8, "text": "bi arrives"}]
+    assert _validate([_shot(actions=actions)]) == []
+
+
+def test_malformed_model_output_never_raises():
+    assert "aksi tidak valid" in _msgs(_raw(actions="oops"))
+    assert "aksi tidak valid" in _msgs(_raw(actions=["x"]))
+    assert "aksi tidak valid" in _msgs(_raw(actions=None))
+    assert "dialog tidak valid" in _msgs(_raw(dialogue="halo"))
+    assert "daftar tokoh tidak valid" in _msgs(_raw(characters="GURU"))
+    assert "daftar tokoh tidak valid" in _msgs(_raw(characters=[1, 2]))
+    assert "teks aksi kosong" in _msgs(_raw(actions=[{"from": 0, "to": 8, "text": ""}]))
+    assert "dialog harus punya" in _msgs(_raw(dialogue={"speaker": "GURU", "line": "halo"}))
+    assert "dialog harus punya" in _msgs(_raw(dialogue={"speaker": "GURU", "tone": "x", "line": ""}))
+    assert "dialog harus punya" in _msgs(_raw(dialogue={"speaker": "", "tone": "x", "line": "halo"}))
+    assert _raw(start_frame=None, camera=5, narration=None, source_ref=None)
+    assert validate_shots(["junk"], _chars(), first_number=1, count=1, frame=False)
+
+
+def test_valid_shot_always_builds_a_prompt():
+    shot = _shot()
+    assert _validate([shot]) == []
+    assert "ACTION (0-8s):" in build_flow_prompt(_series(), _chars(), shot)
 
 
 def test_missing_reference_marker_detected():
     assert has_missing_reference([_shot(), _shot(narration="Ini [PERLU RUJUKAN]")])
     assert has_missing_reference([_dict(_shot(source_ref="[PERLU RUJUKAN]"))])
     assert has_missing_reference([_shot(dialogue={"speaker": "GURU", "tone": "x", "line": "[PERLU RUJUKAN]"})])
+    assert has_missing_reference([_shot(narration="ini [perlu rujukan]")])
     assert not has_missing_reference([_shot(), _dict(_shot())])
+    assert not has_missing_reference([{"dialogue": "bad", "narration": None, "source_ref": 3}])
 
 
 def test_helpers():
