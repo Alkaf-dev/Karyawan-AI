@@ -54,3 +54,7 @@ deploy/**/*.tar.gz
 # VPS runtime files
 backups/
 .owner-credentials
+
+# Agent worktrees and plan workspaces
+.claude/worktrees/
+.superpowers/
