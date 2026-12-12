@@ -1,0 +1,166 @@
+"""Pure rules for the Sirah film: Flow prompt template and script validation. No DB access."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+
+from app.models.film import FilmCharacter, FilmSeries, FilmShot
+from app.services.film_service import FACELESS
+
+SHOT_SECONDS = 8
+MAX_DIALOGUE_WORDS = 15
+MAX_NARRATION_WORDS = 18
+FRAME_KEYS = {"UMAR", "KAKEK"}
+MISSING_REF = "[PERLU RUJUKAN]"
+
+FORBIDDEN_ON_SCREEN: tuple[str, ...] = (
+    "prophet", "messenger of god", "muhammad", "rasulullah", "rasul", "nabi",
+    "ibrahim", "abraham", "ismail", "ishmael", "ishaq", "isaac", "yaqub", "jacob",
+    "hajar", "hagar", "sarah", "abdullah bin abdul muthalib", "aminah", "khadijah",
+    "aisyah", "aishah", "hafsah", "fatimah", "zainab", "ummu salamah", "hasan",
+    "husain", "ali bin abi thalib",
+)
+
+RULES_LINE = (
+    "RULES: no text or subtitles on screen; no music; the Prophet (peace be upon him) never appears; "
+    "ALL characters are faceless (blank smooth faces, no eyes/nose/mouth, or face in shadow); "
+    "no lip movement; no blood; gentle, child-friendly."
+)
+
+
+def count_words(text: str) -> int:
+    return len((text or "").split())
+
+
+def _get(shot, name, default=None):
+    if isinstance(shot, dict):
+        return shot.get(name, default)
+    return getattr(shot, name, default)
+
+
+def _forbidden_regex(terms: Iterable[str]) -> re.Pattern | None:
+    cleaned = [t.strip().lower() for t in terms if t and t.strip()]
+    if not cleaned:
+        return None
+    parts = [r"\s+".join(re.escape(w) for w in t.split()) for t in cleaned]
+    return re.compile(r"\b(?:" + "|".join(parts) + r")\b", re.IGNORECASE)
+
+
+def validate_shots(
+    shots: list[dict],
+    characters: dict[str, FilmCharacter],
+    *,
+    first_number: int,
+    count: int,
+    frame: bool,
+    extra_forbidden: Sequence[str] = (),
+) -> list[str]:
+    problems: list[str] = []
+    if len(shots) != count:
+        problems.append(f"jumlah adegan {len(shots)}, seharusnya {count}")
+    forbidden = _forbidden_regex([*FORBIDDEN_ON_SCREEN, *extra_forbidden])
+
+    for index, shot in enumerate(shots):
+        number = _get(shot, "number")
+        expected = first_number + index
+        label = f"adegan {number if number is not None else expected}"
+        if number != expected:
+            problems.append(f"{label}: nomor seharusnya {expected}")
+
+        # actions: contiguous 0 -> 8
+        actions = _get(shot, "actions") or []
+        cursor = 0
+        ok = bool(actions)
+        for act in actions:
+            a, b = act.get("from"), act.get("to")
+            if not isinstance(a, int) or not isinstance(b, int) or a != cursor or b <= a:
+                ok = False
+                break
+            cursor = b
+        if not ok or cursor != SHOT_SECONDS:
+            problems.append(f"{label}: aksi harus berurutan dari 0 sampai {SHOT_SECONDS} detik")
+
+        keys = list(_get(shot, "characters") or [])
+        dialogue = _get(shot, "dialogue")
+        speaker = (dialogue or {}).get("speaker") if dialogue else None
+        for key in keys:
+            if key not in characters:
+                problems.append(f"{label}: tokoh {key} tidak dikenal")
+        if dialogue and speaker not in characters:
+            problems.append(f"{label}: pembicara {speaker} tidak dikenal")
+
+        if frame:
+            if not keys or not set(keys) <= FRAME_KEYS:
+                problems.append(f"{label}: adegan bingkai hanya boleh berisi UMAR dan KAKEK")
+            if speaker and speaker not in FRAME_KEYS:
+                problems.append(f"{label}: pembicara adegan bingkai hanya UMAR atau KAKEK")
+        else:
+            if FRAME_KEYS & set(keys) or speaker in FRAME_KEYS:
+                problems.append(f"{label}: UMAR dan KAKEK tidak boleh muncul di adegan cerita")
+
+        if forbidden:
+            fields = [
+                ("start_frame", _get(shot, "start_frame") or ""),
+                ("camera", _get(shot, "camera") or ""),
+                ("location", _get(shot, "location") or ""),
+                ("aksi", " ".join(str(a.get("text", "")) for a in actions)),
+                ("pembicara", speaker or ""),
+            ]
+            for field, text in fields:
+                match = forbidden.search(text)
+                if match:
+                    problems.append(f"{label}: '{match.group(0)}' tidak boleh tampil di layar ({field})")
+
+        if dialogue and count_words(dialogue.get("line", "")) > MAX_DIALOGUE_WORDS:
+            problems.append(f"{label}: dialog lebih dari {MAX_DIALOGUE_WORDS} kata")
+        if count_words(_get(shot, "narration") or "") > MAX_NARRATION_WORDS:
+            problems.append(f"{label}: narasi lebih dari {MAX_NARRATION_WORDS} kata")
+        if not (_get(shot, "source_ref") or "").strip():
+            problems.append(f"{label}: sumber (source_ref) kosong")
+    return problems
+
+
+def has_missing_reference(shots: Iterable[FilmShot | dict]) -> bool:
+    for shot in shots:
+        dialogue = _get(shot, "dialogue") or {}
+        texts = [_get(shot, "narration") or "", dialogue.get("line", "") or "", _get(shot, "source_ref") or ""]
+        if any(MISSING_REF in t for t in texts):
+            return True
+    return False
+
+
+def _on_screen(characters: dict[str, FilmCharacter], shot: FilmShot) -> list[FilmCharacter]:
+    return [characters[k] for k in (shot.characters or []) if k in characters]
+
+
+def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], shot: FilmShot) -> str:
+    lines = [
+        f"STYLE: {series.style}, 16:9, 24fps.",
+        "CHARACTERS (identical every scene):",
+    ]
+    for c in _on_screen(characters, shot):
+        lines.append(f"  - {c.key}: {c.description}, {FACELESS}.")
+    lines.append(f"SETTING: {shot.location}")
+    lines.append(f"CAMERA: {shot.camera}")
+    lines.append(f"ACTION (0-{SHOT_SECONDS}s):")
+    for act in shot.actions or []:
+        lines.append(f"  {act['from']}-{act['to']}s  {act['text']}")
+    if shot.dialogue:
+        d = shot.dialogue
+        lines.append(f'DIALOGUE: {d["speaker"]} ({d["tone"]}, Indonesian): "{d["line"]}"')
+    lines.append(f"AUDIO: {shot.ambience}. No music.")
+    lines.append(RULES_LINE)
+    return "\n".join(lines)
+
+
+def picture_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], shot: FilmShot) -> str:
+    cast = "; ".join(f"{c.description}, {FACELESS}" for c in _on_screen(characters, shot))
+    return f"{series.style}, {shot.start_frame}, {cast}, all characters faceless, no text"
+
+
+def sheet_prompt(series: FilmSeries, character: FilmCharacter) -> str:
+    return (
+        f"{series.style}, character turnaround sheet, front, side and back view, full body, "
+        f"{character.description}, {FACELESS}, plain light background, no text"
+    )
