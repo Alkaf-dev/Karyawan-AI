@@ -43,13 +43,14 @@ diotomatiskan secara gratis dan sah: membuat klip di Flow. Langkah itu dikerjaka
 | Siapa / apa | Aturan |
 |---|---|
 | Rasulullah ﷺ | Tidak ditampilkan dan tidak disuarakan. Sabda beliau dibacakan narator ("Rasulullah ﷺ bersabda…"). Kehadiran beliau hanya lewat reaksi orang lain atau arah kamera. |
-| Istri-istri Nabi dan Ahlul Bait | Tidak ditampilkan, hanya diceritakan narator. |
+| **Semua nabi** (Ibrahim, Ismail, Ishaq, dst.) | Sama seperti Rasulullah ﷺ: tidak ditampilkan dan tidak disuarakan. Kisahnya disampaikan narator, dengan adegan alam, benda, hewan, dan orang biasa tanpa wajah. |
+| Istri-istri Nabi ﷺ dan Ahlul Bait; istri dan keluarga dekat para nabi (Hajar, Sarah, dst.); orang tua Nabi ﷺ (Abdullah, Aminah) | Tidak ditampilkan, hanya diceritakan narator. Daftar nama terlarang bisa ditambah pemilik per seri. |
 | Para sahabat | Boleh tampil **tanpa wajah**: dari belakang, wajah dalam bayangan pekat, atau di luar bingkai. |
-| Tokoh pemandu | Satu anak fiksi yang sama di semua episode (contoh nama kerja: "Umar", usia ±10). Dia yang paling banyak bicara di layar. Jelas fiksi: tidak pernah berbicara atas nama sahabat atau Nabi ﷺ. **Juga tanpa wajah.** Dikenali dari baju, postur, rambut, dan suaranya. |
+| Cerita bingkai | **Umar** (anak fiksi, ±10 tahun) dan **Kakek** (fiksi), keduanya tanpa wajah, di masa sekarang (rumah sederhana di Indonesia, sore hari). Setiap episode **dibuka** dengan Umar bertanya dan Kakek mulai bercerita (2 adegan pertama), lalu adegan pindah ke masa lalu. Episode **ditutup** dengan Kakek menyampaikan pelajarannya dan Umar menanggapi (2 adegan terakhir). Umar dan Kakek **tidak pernah** muncul di adegan masa lalu, dan tokoh masa lalu tidak muncul di adegan bingkai. Umar dan Kakek dikenali dari baju, postur, rambut, dan suara. |
 | Semua tokoh | **Tidak ada wajah sama sekali**, termasuk tokoh fiksi dan orang biasa. Gaya "faceless" seperti klip uji "Faceless merchants": wajah polos tanpa mata, hidung, mulut, atau tertutup bayangan. Dialog tetap ada (suara dari Flow), tanpa gerak bibir. |
 | Perang | Hanya POV orang pertama: tangan memegang pedang/perisai, debu, panji, suara. Tanpa darah, tanpa wajah musuh, tanpa korban. |
 | Bahasa | Sederhana untuk anak. Setiap episode punya satu pelajaran yang disebut di akhir. |
-| Sumber | Setiap episode merujuk kitab sirah, default *Ar-Rahiq Al-Makhtum*. Naskah mencatat rujukan per bagian. Kalimat yang tidak berdasar riwayat ditandai `[PERLU RUJUKAN]`, dan naskah bertanda ini tidak bisa disetujui. |
+| Sumber | Rujukan ditentukan per episode di daftar episode: Al-Qur'an + *Qashashul Anbiya* (Ibnu Katsir) untuk kisah Nabi Ibrahim sampai sebelum kelahiran Nabi ﷺ, setelah itu *Ar-Rahiq Al-Makhtum*. Naskah mencatat rujukan per bagian. Kalimat yang tidak berdasar riwayat ditandai `[PERLU RUJUKAN]`, dan naskah bertanda ini tidak bisa disetujui. |
 | Layar | Tanpa teks atau subtitle di dalam klip Flow. |
 | Musik | **Tanpa musik sama sekali.** Tidak di Flow, tidak saat penyusunan. Yang ada hanya dialog, narator, dan suara suasana. |
 
@@ -72,7 +73,10 @@ kualitas ditolak). Pemilik memilih Flow gratis dan langkah manual harian.
 ```
 [Seri "Film Sirah"]  lembar tokoh tetap (character bible) + gaya tetap
       │
-[Episode]  topik (mis. "Hijrah ke Madinah"), target 5 menit
+[Daftar episode]  Gemini menyusun urutan kisah dari Nabi Ibrahim sampai wafatnya Nabi ﷺ
+      │           → pemilik (dengan ustadz) memeriksa, menyunting, menyetujui
+      │
+[Episode]  item berikutnya di daftar, target 5 menit
       │ 1. Gemini gratis menulis naskah per-adegan (±38 × 8 detik)
       │ 2. Pemilik menekan "setuju" setelah mengecek ke ustadz di luar aplikasi
       │    (tolak + catatan → hanya adegan yang ditandai ditulis ulang)
@@ -95,6 +99,19 @@ kualitas ditolak). Pemilik memilih Flow gratis dan langkah manual harian.
 - Setiap tokoh yang tampil punya **lembar tokoh** (gambar dari laptop) untuk dimasukkan ke Flow sebagai
   *ingredient*.
 
+### 5.1a Daftar episode (kisah berurutan)
+- Kisahnya **satu rangkaian berurutan, tidak acak**: dimulai dari Nabi Ibrahim (Ismail, Hajar dan Zamzam,
+  pembangunan Ka'bah), keturunan Ismail sampai Quraisy, Abdul Muthalib, Tahun Gajah, kelahiran Nabi ﷺ,
+  sampai wafat beliau.
+- Gemini gratis menyusun daftar ±40–60 episode. Setiap item berisi nomor urut, judul, zaman/bagian,
+  ringkasan 2–3 kalimat, kejadian utama, dan rujukan. Pemilik memeriksanya (dengan ustadz), lalu bisa
+  menyunting, menambah, menghapus, dan mengubah urutan sebelum menyetujui. Episode hanya dibuat dari daftar
+  yang sudah disetujui.
+- Episode dikerjakan sesuai urutan. Naskah episode N selalu diberi judul, ringkasan, dan pelajaran semua
+  episode sebelumnya, supaya ceritanya nyambung (misalnya pembuka: "Kemarin kita sampai di…").
+- **Otomatis (keputusan saya):** begitu naskah episode N disetujui, karyawan AI langsung menulis naskah
+  episode N+1. Dengan begitu naskah berikutnya sudah siap diperiksa saat klip episode N sedang dibuat di Flow.
+
 ### 5.2 Naskah per-adegan (Gemini gratis)
 - Memakai jalur model gratis yang sudah ada (`_visual_planners`, mode `strict`): model utama, lalu
   cadangan gratis di provider yang sama. **Tidak ada** pindah diam-diam ke model berbayar. Kalau semua
@@ -111,8 +128,10 @@ kualitas ditolak). Pemilik memilih Flow gratis dan langkah manual harian.
   - narasi: bahasa Indonesia, harus muat 8 detik (≤ ±18 kata), boleh kosong
   - suara suasana
   - rujukan kitab
+- Susunan tetap: 2 adegan pembuka (bingkai Umar dan Kakek), adegan kisah, lalu 2 adegan penutup (bingkai).
 - Validasi sebelum disimpan: jumlah dan durasi adegan benar; tidak ada adegan yang menampilkan atau
-  menyuarakan Nabi ﷺ, istri, atau Ahlul Bait; sahabat selalu *face hidden*; dialog dan narasi tidak
+  menyuarakan nabi mana pun, istri nabi, Ahlul Bait, atau orang tua Nabi ﷺ; adegan bingkai hanya berisi
+  Umar dan Kakek, dan adegan kisah tidak berisi mereka; dialog dan narasi tidak
   melebihi batas kata. Kalau tidak lolos, minta model memperbaiki (maksimal 2 kali), setelah itu gagal
   dengan pesan jelas.
 
@@ -209,11 +228,17 @@ untuk adegan tertentu. Halaman Paket Flow menulis mode yang disarankan per adega
 - Persetujuan naskah oleh pemilik setelah mengecek ke ustadz di luar aplikasi (tanpa akun ustadz).
 - Channel YouTube baru.
 - Tanpa musik sama sekali; semua tokoh tanpa wajah.
+- Kisah berurutan dari Nabi Ibrahim sampai wafatnya Nabi ﷺ (daftar episode).
+- Cerita bingkai Umar dan Kakek di masa sekarang.
+- Semua nabi, istri, dan keluarga dekat para nabi tidak ditampilkan dan tidak disuarakan (usulan saya, tidak
+  dikoreksi pemilik).
 
 ## 7. Keputusan saya (Claude) yang bisa dikoreksi
 - Prompt Flow berbahasa Inggris, dialog dan narasi bahasa Indonesia.
 - Jatah harian default 5 adegan; jam pengingat 07.00 dan 16.00 WIB.
-- Rujukan default *Ar-Rahiq Al-Makhtum*.
+- Rujukan per zaman: Al-Qur'an + *Qashashul Anbiya* (Ibnu Katsir), lalu *Ar-Rahiq Al-Makhtum*.
+- Naskah episode berikutnya ditulis otomatis begitu naskah episode sebelumnya disetujui.
+- Bingkai: 2 adegan pembuka + 2 adegan penutup, di rumah sederhana di Indonesia pada sore hari.
 - Narator memakai Gemini TTS gratis.
 - Mode Flow utama: *Frames to Video* dengan gambar awal dari laptop; lembar tokoh sebagai opsi.
 - Setelah disetujui: kamera/gambar bebas diubah; dialog/narasi/isi kejadian perlu disetujui ulang per adegan.
