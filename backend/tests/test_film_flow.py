@@ -421,3 +421,120 @@ def test_redraw_needs_an_approved_shot(client, owner_headers, business, monkeypa
     series, episode = _drafted(client, owner_headers, business, monkeypatch)
     shot = _episode(client, owner_headers, episode["id"])["shots"][0]
     assert client.post(f"/api/v1/films/shots/{shot['id']}/redraw", headers=owner_headers).status_code == 422
+
+
+# ------------------------------------------------------------- Flow pack, quota, clips (Task 7)
+
+from datetime import date, datetime, timezone  # noqa: E402
+
+MP4 = b"\x00\x00\x00\x18ftypisom" + b"0" * 32
+
+
+def _upload(client, headers, shot_id, data):
+    return client.post(f"/api/v1/films/shots/{shot_id}/clip", headers=headers, content=data)
+
+
+def _probe(monkeypatch, seconds):
+    monkeypatch.setattr("app.services.film_service.probe_duration_seconds", lambda path: seconds)
+
+
+def test_today_quota_is_stable_for_the_day(client, owner_headers, business, monkeypatch):
+    from app.services.film_service import FilmService, wib_today
+
+    assert wib_today(datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc)) == date(2026, 12, 13)
+    assert wib_today(datetime(2026, 12, 12, 16, 0, tzinfo=timezone.utc)) == date(2026, 12, 12)
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    _probe(monkeypatch, 8.0)
+    bid = uuid.UUID(business["id"])
+    day = date(2030, 1, 1)
+    db = SessionLocal()
+    try:
+        service = FilmService(db)
+        first = service.today_quota(bid, day)
+        assert [s.number for s in first] == [1, 2, 3, 4, 5]
+        assert [s.id for s in service.today_quota(bid, day)] == [s.id for s in first]
+        first_ids = [str(s.id) for s in first]
+    finally:
+        db.close()
+    assert _upload(client, owner_headers, first_ids[0], MP4).status_code == 200
+    db = SessionLocal()
+    try:
+        service = FilmService(db)
+        assert [str(s.id) for s in service.today_quota(bid, day)] == first_ids
+        assert [s.number for s in service.today_quota(bid, date(2030, 1, 2))] == [2, 3, 4, 5, 6]
+    finally:
+        db.close()
+    today = client.get(f"/api/v1/films/today?business_id={business['id']}", headers=owner_headers)
+    assert today.status_code == 200, today.text
+    assert len(today.json()["shots"]) == 5
+
+
+def test_pack_shows_prompts_only_for_approved_shots(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    shots = _episode(client, owner_headers, episode["id"])["shots"]
+    edit = client.patch(
+        f"/api/v1/films/shots/{shots[4]['id']}", headers=owner_headers, json={"narration": "Narasi baru yang singkat."}
+    )
+    assert edit.status_code == 200 and edit.json()["approval"] == "needs_approval"
+    pack = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers)
+    assert pack.status_code == 200, pack.text
+    body = pack.json()
+    assert body["progress"] == {"done": 0, "total": 38}
+    by_number = {s["number"]: s for s in body["shots"]}
+    assert by_number[5]["flow_prompt"] is None and by_number[6]["flow_prompt"]
+    assert by_number[1]["mode"] == "Frames to Video" and by_number[1]["frame_pending"] is True
+    assert by_number[1]["start"] == "0:00" and by_number[11]["start"] == "1:20" and by_number[11]["end"] == "1:28"
+    assert [c["key"] for c in body["characters"]][:2] == ["UMAR", "KAKEK"]
+    assert body["characters"][0]["sheet_url"] is None
+    assert by_number[5]["id"] not in body["today"] and by_number[1]["id"] in body["today"]
+
+
+def test_clip_upload_rejects_wrong_files_and_replaces(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    shot_id = _episode(client, owner_headers, episode["id"])["shots"][0]["id"]
+    _probe(monkeypatch, 8.0)
+    assert _upload(client, owner_headers, shot_id, PNG).status_code == 422
+    assert _upload(client, owner_headers, shot_id, b"<html>hello world</html>").status_code == 422
+    assert _upload(client, owner_headers, shot_id, MP4 + b"0" * (81 * 1024 * 1024)).status_code == 422
+    _probe(monkeypatch, 30.0)
+    assert _upload(client, owner_headers, shot_id, MP4).status_code == 422
+    db = SessionLocal()
+    try:
+        assert db.get(FilmShot, uuid.UUID(shot_id)).clip_asset_id is None
+        project_id = db.get(FilmEpisode, uuid.UUID(episode["id"])).project_id
+        assert not db.scalars(
+            select(ContentAsset).where(ContentAsset.project_id == project_id, ContentAsset.asset_type == "clip")
+        ).all()
+    finally:
+        db.close()
+    _probe(monkeypatch, 8.0)
+    ok = _upload(client, owner_headers, shot_id, MP4)
+    assert ok.status_code == 200, ok.text
+    first = ok.json()["clip_url"]
+    assert first
+    second = _upload(client, owner_headers, shot_id, MP4 + b"1")
+    assert second.status_code == 200 and second.json()["clip_url"] != first
+
+
+def test_last_clip_completes_the_episode(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    shots = _episode(client, owner_headers, episode["id"])["shots"]
+    _probe(monkeypatch, 8.0)
+    db = SessionLocal()
+    try:
+        project_id = db.get(FilmEpisode, uuid.UUID(episode["id"])).project_id
+        for s in shots[1:-1]:
+            asset = ContentAsset(
+                project_id=project_id, business_id=uuid.UUID(business["id"]), asset_type="clip",
+                name="c", storage_url="/c.mp4", mime_type="video/mp4", meta={},
+            )
+            db.add(asset)
+            db.flush()
+            db.get(FilmShot, uuid.UUID(s["id"])).clip_asset_id = asset.id
+        db.commit()
+    finally:
+        db.close()
+    assert _upload(client, owner_headers, shots[0]["id"], MP4).status_code == 200
+    assert _episode(client, owner_headers, episode["id"])["status"] == "approved"
+    assert _upload(client, owner_headers, shots[-1]["id"], MP4).status_code == 200
+    assert _episode(client, owner_headers, episode["id"])["status"] == "clips_complete"

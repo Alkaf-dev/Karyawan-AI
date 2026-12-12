@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -361,3 +361,40 @@ def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     characters = {c.key: c for c in service.characters(series.id)}
     shots = db.scalars(select(FilmShot).where(FilmShot.episode_id == episode.id).order_by(FilmShot.number)).all()
     return {**_episode_head(episode), "shots": [_shot(s, series, characters) for s in shots]}
+
+
+@router.get("/films/episodes/{episode_id}/pack")
+def get_pack(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "viewer")
+    return service.flow_pack(episode)
+
+
+@router.post("/films/shots/{shot_id}/clip")
+async def upload_clip(shot_id: uuid.UUID, request: Request, user: CurrentUser, db: DB):
+    service, shot = _shot_for(db, user, shot_id)
+    data = await request.body()
+    if not data:
+        raise ValidationError("Kirim berkas klip MP4 sebagai isi permintaan.")
+    shot = service.upload_clip(shot, data)
+    return {**_shot_response(service, shot), "clip_url": service._asset_url(shot.clip_asset_id)}
+
+
+@router.get("/films/today")
+def films_today(business_id: uuid.UUID, user: CurrentUser, db: DB):
+    require_business_access(db, user, business_id, minimum_role="viewer")
+    service = FilmService(db)
+    shots = service.today_quota(business_id)
+    episodes = {e.id: e for e in db.scalars(select(FilmEpisode).where(FilmEpisode.id.in_({s.episode_id for s in shots})))}
+    return {
+        "shots": [
+            {
+                "id": str(s.id),
+                "number": s.number,
+                "episode_id": str(s.episode_id),
+                "episode_number": episodes[s.episode_id].number,
+                "episode_title": episodes[s.episode_id].title,
+                "clip_url": service._asset_url(s.clip_asset_id),
+            }
+            for s in shots
+        ]
+    }

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import logging
 import re
+import tempfile
 import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -10,7 +13,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFoundError, ValidationError
 from app.models.business import Business
 from app.models.base import utcnow
-from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
+from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmQuota, FilmSeries, FilmShot
+from app.services.media import probe_duration_seconds
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +31,23 @@ FACELESS = "faceless: blank smooth face with no eyes, nose or mouth"
 
 CHARACTER_KINDS = {"frame", "companion", "ordinary"}
 _KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,39}$")
+
+
+MAX_CLIP_BYTES = 80 * 1024 * 1024
+MIN_CLIP_SECONDS = 6.0
+MAX_CLIP_SECONDS = 10.0
+
+
+def wib_today(now: datetime | None = None) -> date:
+    """The calendar date in WIB (UTC+7)."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return (now.astimezone(timezone.utc) + timedelta(hours=7)).date()
+
+
+def _clock(seconds: int) -> str:
+    return f"{seconds // 60}:{seconds % 60:02d}"
 
 
 class FilmService:
@@ -477,3 +498,149 @@ class FilmService:
                 }
             )
         return out
+
+    # ------------------------------------------------------------ Flow pack, quota, clips
+
+    def _asset_url(self, asset_id: uuid.UUID | None) -> str | None:
+        from app.models.content import ContentAsset
+
+        if not asset_id:
+            return None
+        asset = self.db.get(ContentAsset, asset_id)
+        return asset.storage_url if asset else None
+
+    def today_quota(self, business_id: uuid.UUID, day: date | None = None) -> list[FilmShot]:
+        from app.core.config import settings
+
+        day = day or wib_today()
+        row = self.db.scalar(select(FilmQuota).where(FilmQuota.business_id == business_id, FilmQuota.day == day))
+        if row is None:
+            picked = list(
+                self.db.scalars(
+                    select(FilmShot)
+                    .join(FilmEpisode, FilmEpisode.id == FilmShot.episode_id)
+                    .where(
+                        FilmEpisode.business_id == business_id,
+                        FilmEpisode.status.in_(("approved", "clips_complete")),
+                        FilmShot.approval == "approved",
+                        FilmShot.clip_asset_id.is_(None),
+                    )
+                    .order_by(FilmEpisode.approved_at, FilmEpisode.number, FilmShot.number)
+                    .limit(settings.film_daily_clips)
+                )
+            )
+            self.db.add(FilmQuota(business_id=business_id, day=day, shot_ids=[str(s.id) for s in picked]))
+            self.db.commit()
+            return picked
+        ids = [uuid.UUID(str(i)) for i in (row.shot_ids or [])]
+        if not ids:
+            return []
+        by_id = {s.id: s for s in self.db.scalars(select(FilmShot).where(FilmShot.id.in_(ids)))}
+        return [by_id[i] for i in ids if i in by_id and by_id[i].approval == "approved"]
+
+    def flow_pack(self, episode: FilmEpisode) -> dict:
+        from app.services.film_rules import build_flow_prompt
+
+        series = self.get_series(episode.series_id)
+        characters = self.characters(series.id)
+        by_key = {c.key: c for c in characters}
+        shots = self._shots(episode.id)
+        today = {s.id for s in self.today_quota(episode.business_id)}
+        out = []
+        for s in shots:
+            approved = s.approval == "approved"
+            sheets = [
+                url
+                for key in (s.characters or [])
+                if key in by_key and (url := self._asset_url(by_key[key].sheet_asset_id))
+            ]
+            out.append(
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "start": _clock(s.start_seconds),
+                    "end": _clock(s.start_seconds + 8),
+                    "approval": s.approval,
+                    "flow_prompt": build_flow_prompt(series, by_key, s) if approved else None,
+                    "frame_url": self._asset_url(s.frame_asset_id),
+                    "frame_pending": approved and s.frame_asset_id is None,
+                    "sheet_urls": sheets,
+                    "clip_url": self._asset_url(s.clip_asset_id),
+                    "mode": "Frames to Video",
+                }
+            )
+        return {
+            "episode": {
+                "id": str(episode.id),
+                "series_id": str(episode.series_id),
+                "number": episode.number,
+                "title": episode.title,
+                "status": episode.status,
+            },
+            "progress": {"done": sum(1 for s in shots if s.clip_asset_id), "total": len(shots)},
+            "today": [str(s.id) for s in shots if s.id in today],
+            "characters": [
+                {"key": c.key, "name": c.name, "sheet_url": self._asset_url(c.sheet_asset_id)} for c in characters
+            ],
+            "shots": out,
+        }
+
+    def upload_clip(self, shot: FilmShot, data: bytes) -> FilmShot:
+        from app.models.content import ContentAsset, MediaFile
+        from app.services.storage import get_storage
+
+        if shot.approval != "approved":
+            raise ValidationError("Adegan ini belum disetujui, klip belum bisa diunggah.")
+        if len(data) > MAX_CLIP_BYTES:
+            raise ValidationError("Berkas terlalu besar (maksimal 80 MB).")
+        if len(data) < 12 or data[4:8] != b"ftyp":
+            raise ValidationError("Berkas bukan video MP4.")
+        with tempfile.TemporaryDirectory() as tmp:
+            probe_path = Path(tmp) / "clip.mp4"
+            probe_path.write_bytes(data)
+            seconds = probe_duration_seconds(probe_path)
+        if seconds is not None and not (MIN_CLIP_SECONDS <= seconds <= MAX_CLIP_SECONDS):
+            raise ValidationError(
+                f"Durasi klip {seconds:.1f} detik; harus sekitar 8 detik (6-10 detik)."
+            )
+        episode = self.db.get(FilmEpisode, shot.episode_id)
+        storage = get_storage()
+        url, path = storage.save_bytes(data, f"film-clip-{shot.number:02d}.mp4", subdir="clips")
+        try:
+            asset = ContentAsset(
+                project_id=episode.project_id, business_id=episode.business_id, asset_type="clip",
+                name=f"Adegan {shot.number} (Google Flow)"[:300], storage_url=url, mime_type="video/mp4",
+                meta={"film_shot_id": str(shot.id), "source": "google_flow", "ai_generated": True},
+            )
+            self.db.add(asset)
+            self.db.add(
+                MediaFile(
+                    business_id=episode.business_id, project_id=episode.project_id, filename=path.name,
+                    path=str(path), mime_type="video/mp4", size_bytes=len(data), checksum=storage.checksum(data),
+                    source="generated", license_note="Made by the owner in Google Flow.",
+                )
+            )
+            self.db.flush()
+            shot.clip_asset_id = asset.id
+            self.db.flush()
+            total = self.db.scalar(select(func.count()).select_from(FilmShot).where(FilmShot.episode_id == episode.id))
+            done = self.db.scalar(
+                select(func.count())
+                .select_from(FilmShot)
+                .where(FilmShot.episode_id == episode.id, FilmShot.clip_asset_id.is_not(None))
+            )
+            complete = total and done == total and episode.status == "approved"
+            if complete:
+                episode.status = "clips_complete"
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            path.unlink(missing_ok=True)
+            raise
+        self.db.refresh(shot)
+        if complete:
+            self._notify_owner(episode.business_id, f"✅ Semua {total} klip {episode.title} sudah masuk.")
+        return shot
+
+    def _notify_owner(self, business_id: uuid.UUID, text: str) -> None:
+        """Seam for the reminders task; nothing is sent until then."""
