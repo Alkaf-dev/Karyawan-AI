@@ -318,6 +318,30 @@ def approve_shot(shot_id: uuid.UUID, user: CurrentUser, db: DB):
     return _shot_response(service, service.approve_shot(shot, user))
 
 
+@router.post("/films/shots/{shot_id}/redraw")
+def redraw_shot(shot_id: uuid.UUID, user: CurrentUser, db: DB):
+    from app.services.film_pictures import FilmPictures
+
+    service, shot = _shot_for(db, user, shot_id)
+    FilmPictures(db).redraw_shot(shot)
+    db.refresh(shot)
+    return _shot_response(service, shot)
+
+
+@router.post("/films/characters/{character_id}/redraw")
+def redraw_character(character_id: uuid.UUID, user: CurrentUser, db: DB):
+    from app.services.film_pictures import FilmPictures
+
+    character = db.get(FilmCharacter, character_id)
+    if not character:
+        raise NotFoundError("Film character not found.")
+    series = db.get(FilmSeries, character.series_id)
+    require_business_access(db, user, series.business_id, minimum_role="manager")
+    FilmPictures(db).redraw_character(character)
+    db.refresh(character)
+    return _character(character)
+
+
 @router.get("/films/episodes/{episode_id}")
 def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     service, episode = _episode_for(db, user, episode_id, "viewer")

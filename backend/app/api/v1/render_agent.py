@@ -53,6 +53,7 @@ def claim(payload: ClaimRequest, db: DB):
     return {
         "id": str(job.id),
         "kind": job.kind,
+        "style": job.style,
         "prompt": job.prompt,
         "width": job.width,
         "height": job.height,

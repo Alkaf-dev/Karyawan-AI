@@ -138,6 +138,7 @@ class FilmScriptWriter:
             for key, value in row.items():
                 setattr(shot, key, value)
             shot.approval = "needs_approval"
+            shot.frame_asset_id = None  # redrawn when the episode is approved again
         self.db.commit()
 
     def _rewrite_prompt(self, series, item, characters, episode, targets, is_frame, problem: str) -> str:

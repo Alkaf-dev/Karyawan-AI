@@ -69,7 +69,7 @@ import uuid  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from app.core.database import SessionLocal  # noqa: E402
-from app.models.film import FilmEpisode, FilmPlanItem, FilmShot  # noqa: E402
+from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmShot  # noqa: E402
 from test_film_script import (  # noqa: E402
     _approved_series,
     _clean_run,
@@ -253,3 +253,139 @@ def test_null_unknown_keys_and_viewer_are_refused(client, owner_headers, busines
     assert after["camera"] == shot["camera"] and after["start_frame"] == shot["start_frame"]
     denied = client.post(f"/api/v1/films/episodes/{episode['id']}/approve", headers=other_user["headers"])
     assert denied.status_code in (403, 404)  # the viewer user has no access to this business (hidden as 404)
+
+
+# ------------------------------------------------------------- pictures on the laptop (Task 6)
+
+from datetime import timedelta  # noqa: E402
+
+from app.core.config import settings  # noqa: E402
+from app.models.base import utcnow  # noqa: E402
+from app.models.content import ContentAsset, ContentProject  # noqa: E402
+from app.models.local_render import LocalRenderJob, RenderAgent  # noqa: E402
+from app.services.local_render import LocalRenderService  # noqa: E402
+
+AGENT_TOKEN = "agent-test-token-0123456789"
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clean_film_jobs():
+    """The test database is shared: film picture jobs must not leak into other tests' claims."""
+
+    def wipe():
+        db = SessionLocal()
+        try:
+            for job in db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")):
+                db.delete(job)
+            db.commit()
+        finally:
+            db.close()
+
+    wipe()
+    yield
+    wipe()
+
+
+def _approved_episode(client, owner_headers, business, monkeypatch):
+    monkeypatch.setattr(settings, "render_agent_token", AGENT_TOKEN)
+    series, episode = _drafted(client, owner_headers, business, monkeypatch)
+    queue.extend(_clean_run())
+    assert _approve(client, owner_headers, episode["id"]).status_code == 200
+    return series, episode
+
+
+def _film_jobs(episode_id):
+    db = SessionLocal()
+    try:
+        project_id = db.get(FilmEpisode, uuid.UUID(episode_id)).project_id
+        return list(
+            db.scalars(
+                select(LocalRenderJob).where(LocalRenderJob.project_id == project_id, LocalRenderJob.style == "film3d")
+            )
+        )
+    finally:
+        db.close()
+
+
+def test_approval_queues_sheets_and_frames(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    jobs = _film_jobs(episode["id"])
+    assert len(jobs) == 41  # 38 shots + UMAR, KAKEK, ABU_BAKR
+    assert all(j.kind == "image" and j.status == "pending" and (j.width, j.height) == (1344, 768) for j in jobs)
+    assert sum(j.scene_key.startswith("film-sheet:") for j in jobs) == 3
+    keys = {str(j.id): j.scene_key for j in jobs}
+    agent = {"Authorization": f"Bearer {AGENT_TOKEN}"}
+    shot_key = ""
+    while not shot_key:
+        claimed = client.post("/api/v1/render-agent/claim", json={}, headers=agent).json()
+        assert claimed["style"] == "film3d" and (claimed["width"], claimed["height"]) == (1344, 768)
+        done = client.post(f"/api/v1/render-agent/jobs/{claimed['id']}/complete", content=PNG, headers=agent)
+        assert done.status_code == 200, done.text
+        if keys[claimed["id"]].startswith("film-shot:"):
+            shot_key = keys[claimed["id"]]
+    db = SessionLocal()
+    try:
+        shot = db.get(FilmShot, uuid.UUID(shot_key.split(":", 1)[1]))
+        assert shot.frame_asset_id is not None
+        asset = db.get(ContentAsset, shot.frame_asset_id)
+        assert asset.name == "Film picture (laptop)" and asset.meta["model"] == "film3d"
+        project_id = db.get(FilmEpisode, uuid.UUID(episode["id"])).project_id
+        assert db.get(ContentProject, project_id).status != "assembling"
+        assert not db.scalars(
+            select(ContentAsset).where(ContentAsset.project_id == project_id, ContentAsset.asset_type == "video")
+        ).all()
+        assert any(c.sheet_asset_id for c in db.scalars(select(FilmCharacter)))
+    finally:
+        db.close()
+
+
+def test_watchdog_leaves_film_jobs_waiting(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    db = SessionLocal()
+    try:
+        db.add(RenderAgent(name="old-laptop", last_seen_at=utcnow()))
+        db.flush()
+        for agent in db.scalars(select(RenderAgent)):
+            agent.last_seen_at = utcnow() - timedelta(hours=3)
+        for job in db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")):
+            job.created_at = utcnow() - timedelta(hours=2)
+        db.commit()
+        assert LocalRenderService(db).watchdog() == 0
+        rows = list(db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")))
+        assert rows and all(j.status == "pending" for j in rows)
+    finally:
+        db.close()
+
+
+def test_redraw_replaces_the_picture(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    key = next(j.scene_key for j in _film_jobs(episode["id"]) if j.scene_key.startswith("film-shot:"))
+    shot_id = key.split(":", 1)[1]
+    db = SessionLocal()
+    try:
+        asset = ContentAsset(
+            project_id=db.get(FilmEpisode, uuid.UUID(episode["id"])).project_id, business_id=uuid.UUID(business["id"]),
+            asset_type="image", name="x", storage_url="/x.png", mime_type="image/png", meta={},
+        )
+        db.add(asset)
+        db.flush()
+        db.get(FilmShot, uuid.UUID(shot_id)).frame_asset_id = asset.id
+        db.commit()
+    finally:
+        db.close()
+    response = client.post(f"/api/v1/films/shots/{shot_id}/redraw", headers=owner_headers)
+    assert response.status_code == 200, response.text
+    mine = [j for j in _film_jobs(episode["id"]) if j.scene_key == key]
+    assert len([j for j in mine if j.status in ("pending", "claimed")]) == 1
+    assert any(j.status == "failed" and j.error == "Diganti gambar baru" for j in mine)
+    db = SessionLocal()
+    try:
+        assert db.get(FilmShot, uuid.UUID(shot_id)).frame_asset_id is None
+    finally:
+        db.close()
+    umar = next(c for c in series["characters"] if c["key"] == "UMAR")
+    assert client.post(f"/api/v1/films/characters/{umar['id']}/redraw", headers=owner_headers).status_code == 200

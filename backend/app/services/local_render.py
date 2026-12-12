@@ -232,7 +232,11 @@ class LocalRenderService:
             raise NotFoundError("Content project not found")
         storage = get_storage()
         scene = job.scene_key.split(":", 1)[-1].replace(":", "-")
-        if job.kind == "image":
+        film = job.style == "film3d"
+        if film:
+            url, path = storage.save_bytes(data, f"film-{scene}.png", subdir="images")
+            mime, asset_type, name = "image/png", "image", "Film picture (laptop)"
+        elif job.kind == "image":
             url, path = storage.save_bytes(data, f"scene-{scene}-anime.png", subdir="images")
             mime, asset_type, name = "image/png", "image", f"Scene {scene} (laptop, anime)"
         else:
@@ -243,7 +247,8 @@ class LocalRenderService:
             storage_url=url, mime_type=mime,
             meta={
                 "scene_key": job.scene_key, "prompt": job.prompt, "license": "generated", "ai_generated": True,
-                "local_render": True, "model": "animagine-xl-4.0" if job.kind == "image" else "wan2.2-i2v-a14b",
+                "local_render": True,
+                "model": "film3d" if film else "animagine-xl-4.0" if job.kind == "image" else "wan2.2-i2v-a14b",
             },
         )
         self.db.add(asset)
@@ -259,6 +264,12 @@ class LocalRenderService:
         job.status = "done"
         job.error = ""
         job.finished_at = utcnow()
+        if film:
+            from app.services.film_pictures import FilmPictures
+
+            FilmPictures(self.db).attach(job, asset)
+            self.db.commit()
+            return job  # film pictures never assemble a story video
         self._release_clips()
         self.db.commit()
         self._maybe_finish(job.batch_id)
@@ -269,7 +280,8 @@ class LocalRenderService:
             raise ValidationError(f"This job is {job.status}, not running.")
         self._retry_or_fail(job, error or "The laptop could not render this job.")
         self.db.commit()
-        self._maybe_finish(job.batch_id)
+        if job.style != "film3d":
+            self._maybe_finish(job.batch_id)
         return job
 
     # ------------------------------------------------------------------ bookkeeping
@@ -337,6 +349,8 @@ class LocalRenderService:
         given_up = 0
         batches: set[uuid.UUID] = set()
         for job in self.db.scalars(select(LocalRenderJob).where(LocalRenderJob.status.in_(ACTIVE))):
+            if job.style == "film3d":
+                continue  # film pictures wait for the laptop
             created = _aware(job.created_at)
             if created and utcnow() - created < GIVE_UP_AFTER:
                 continue

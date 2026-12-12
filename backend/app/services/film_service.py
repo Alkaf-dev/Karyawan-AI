@@ -298,10 +298,14 @@ class FilmService:
         )
 
     def _queue_pictures(self, episode: FilmEpisode) -> None:
-        """Seam for the first-frame pictures (Task 6 fills it in)."""
+        from app.services.film_pictures import FilmPictures
+
+        FilmPictures(self.db).queue_episode(episode)
 
     def _redraw_shot(self, shot: FilmShot) -> None:
-        """Seam to redraw one first-frame picture (Task 6 fills it in)."""
+        from app.services.film_pictures import FilmPictures
+
+        FilmPictures(self.db).redraw_shot(shot)
 
     def approve_episode(self, episode: FilmEpisode, user) -> FilmEpisode:
         from app.services.audit import record_audit

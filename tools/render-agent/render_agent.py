@@ -9,6 +9,10 @@ clips) and uploads the result. Run it with ComfyUI's own Python (it has numpy, P
 Settings come from %USERPROFILE%\\.karyawan-render-agent.json:
     {"server": "https://example.com", "token": "<RENDER_AGENT_TOKEN>", "name": "laptop"}
 Optional keys: "comfy_url" (default http://127.0.0.1:8188), "comfy_dir" (default ~/ComfyUI).
+Film pictures (style "film3d": faceless 3D character sheets and scene start pictures) also need
+"film_checkpoint": the file name of a 3D-style checkpoint in ComfyUI's models/checkpoints folder. Its
+licence MUST allow commercial use (the film is published on YouTube); check the model card first.
+Without it, film jobs fail with a message asking you to set it. Anime jobs never need it.
 """
 from __future__ import annotations
 
@@ -33,6 +37,10 @@ IMAGE_NEGATIVE = (
     "worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry, "
     "modern clothing, modern buildings"
 )
+FILM_NEGATIVE = (
+    "face, eyes, nose, mouth, lips, facial features, text, letters, watermark, logo, blood, gore, photo, "
+    "realistic skin"
+)
 CLIP_NEGATIVE = (
     "text, watermark, logo, subtitles, blurry, low quality, distorted faces, extra limbs, deformed hands, "
     "jitter, flicker, static image, oversaturated"
@@ -50,6 +58,7 @@ class Agent:
         self.name = config.get("name", "laptop")
         self.comfy = config.get("comfy_url", "http://127.0.0.1:8188").rstrip("/")
         self.comfy_dir = Path(config.get("comfy_dir") or Path.home() / "ComfyUI")
+        self.film_checkpoint = (config.get("film_checkpoint") or "").strip()
 
     # ---------------------------------------------------------------- server
 
@@ -106,15 +115,23 @@ class Agent:
 
     def draw_picture(self, job: dict) -> bytes:
         prefix = f"karyawan-{uuid.uuid4().hex[:8]}"
+        film = job.get("style") == "film3d"
+        if film:
+            # faceless 3D film picture: its own checkpoint, no Animagine quality tags
+            checkpoint, text, negative = self.film_checkpoint, job["prompt"], FILM_NEGATIVE
+            steps, cfg, sampler, scheduler = 30, 5.5, "dpmpp_2m", "karras"
+        else:
+            checkpoint, text, negative = "animagine-xl-4.0-opt.safetensors", f"{job['prompt']}, {IMAGE_QUALITY}", IMAGE_NEGATIVE
+            steps, cfg, sampler, scheduler = 28, 5.0, "euler_ancestral", "normal"
         workflow = {
-            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "animagine-xl-4.0-opt.safetensors"}},
-            "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": f"{job['prompt']}, {IMAGE_QUALITY}"}},
-            "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": IMAGE_NEGATIVE}},
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoint}},
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": text}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": negative}},
             "4": {"class_type": "EmptyLatentImage", "inputs": {"width": job["width"], "height": job["height"], "batch_size": 1}},
             "5": {"class_type": "KSampler", "inputs": {
                 "model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0], "latent_image": ["4", 0],
-                "seed": random.randint(1, 2**31), "steps": 28, "cfg": 5.0, "sampler_name": "euler_ancestral",
-                "scheduler": "normal", "denoise": 1.0}},
+                "seed": random.randint(1, 2**31), "steps": steps, "cfg": cfg, "sampler_name": sampler,
+                "scheduler": scheduler, "denoise": 1.0}},
             "6": {"class_type": "VAEDecode", "inputs": {"samples": ["5", 0], "vae": ["1", 2]}},
             "7": {"class_type": "SaveImage", "inputs": {"images": ["6", 0], "filename_prefix": prefix}},
         }
@@ -202,6 +219,10 @@ class Agent:
                 time.sleep(POLL_SECONDS)
                 continue
             started = time.time()
+            if job.get("style") == "film3d" and not self.film_checkpoint:
+                self.fail(job, "Set 'film_checkpoint' in ~/.karyawan-render-agent.json")
+                log("Film job failed: 'film_checkpoint' is not set in " + str(CONFIG))
+                continue
             what = "picture" if job["kind"] == "image" else "clip"
             log(f"Drawing a {what}: {job['prompt'][:90]}")
             try:
