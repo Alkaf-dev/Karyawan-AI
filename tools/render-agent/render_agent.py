@@ -73,8 +73,13 @@ class Agent:
         with urllib.request.urlopen(request, timeout=300) as response:
             return response.status, response.read()
 
+    def styles(self) -> list[str]:
+        """What this laptop can draw: film pictures only once a film checkpoint is configured."""
+        return ["anime", "film3d"] if self.film_checkpoint else ["anime"]
+
     def claim(self) -> dict | None:
-        status, data = self._server("POST", "/api/v1/render-agent/claim", json.dumps({"agent": self.name}).encode())
+        body = json.dumps({"agent": self.name, "styles": self.styles()}).encode()
+        status, data = self._server("POST", "/api/v1/render-agent/claim", body)
         return json.loads(data) if status == 200 and data else None
 
     def complete(self, job: dict, data: bytes, content_type: str) -> None:
@@ -196,6 +201,9 @@ class Agent:
 
     def run(self) -> None:
         log(f"Render agent '{self.name}' -> {self.server}. Ctrl+C to stop.")
+        log("Offering styles: " + ", ".join(self.styles()))
+        if not self.film_checkpoint:
+            log(f"Film pictures are off. Set 'film_checkpoint' in {CONFIG} to draw them.")
         waiting_for_comfy = False
         while True:
             if not self.comfy_ready():

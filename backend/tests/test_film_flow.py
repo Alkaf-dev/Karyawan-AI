@@ -321,7 +321,7 @@ def test_approval_queues_sheets_and_frames(client, owner_headers, business, monk
     agent = {"Authorization": f"Bearer {AGENT_TOKEN}"}
     shot_key = ""
     while not shot_key:
-        claimed = client.post("/api/v1/render-agent/claim", json={}, headers=agent).json()
+        claimed = client.post("/api/v1/render-agent/claim", json={"styles": ["anime", "film3d"]}, headers=agent).json()
         assert claimed["style"] == "film3d" and (claimed["width"], claimed["height"]) == (1344, 768)
         done = client.post(f"/api/v1/render-agent/jobs/{claimed['id']}/complete", content=PNG, headers=agent)
         assert done.status_code == 200, done.text
@@ -389,3 +389,35 @@ def test_redraw_replaces_the_picture(client, owner_headers, business, monkeypatc
         db.close()
     umar = next(c for c in series["characters"] if c["key"] == "UMAR")
     assert client.post(f"/api/v1/films/characters/{umar['id']}/redraw", headers=owner_headers).status_code == 200
+
+
+def test_claim_only_returns_styles_the_laptop_offers(client, owner_headers, business, monkeypatch):
+    _approved_episode(client, owner_headers, business, monkeypatch)
+    agent = {"Authorization": f"Bearer {AGENT_TOKEN}"}
+    assert client.post("/api/v1/render-agent/claim", json={}, headers=agent).status_code == 204
+    assert client.post("/api/v1/render-agent/claim", json={"styles": ["anime"]}, headers=agent).status_code == 204
+    got = client.post("/api/v1/render-agent/claim", json={"styles": ["anime", "film3d"]}, headers=agent)
+    assert got.status_code == 200 and got.json()["style"] == "film3d"
+
+
+def test_failed_pictures_can_be_queued_again(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch)
+    jobs = _film_jobs(episode["id"])
+    db = SessionLocal()
+    try:
+        victim = db.get(LocalRenderJob, jobs[0].id)
+        key = victim.scene_key
+        victim.status = "failed"
+        db.commit()
+    finally:
+        db.close()
+    response = client.post(f"/api/v1/films/episodes/{episode['id']}/pictures", headers=owner_headers)
+    assert response.status_code == 200 and response.json() == {"queued": 1}
+    assert len([j for j in _film_jobs(episode["id"]) if j.scene_key == key and j.status == "pending"]) == 1
+    assert client.post(f"/api/v1/films/episodes/{episode['id']}/pictures", headers=owner_headers).json() == {"queued": 0}
+
+
+def test_redraw_needs_an_approved_shot(client, owner_headers, business, monkeypatch):
+    series, episode = _drafted(client, owner_headers, business, monkeypatch)
+    shot = _episode(client, owner_headers, episode["id"])["shots"][0]
+    assert client.post(f"/api/v1/films/shots/{shot['id']}/redraw", headers=owner_headers).status_code == 422

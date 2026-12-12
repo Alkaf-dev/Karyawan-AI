@@ -323,9 +323,21 @@ def redraw_shot(shot_id: uuid.UUID, user: CurrentUser, db: DB):
     from app.services.film_pictures import FilmPictures
 
     service, shot = _shot_for(db, user, shot_id)
+    if shot.approval != "approved":
+        raise ValidationError("Gambar hanya bisa digambar ulang untuk adegan yang sudah disetujui.")
     FilmPictures(db).redraw_shot(shot)
     db.refresh(shot)
     return _shot_response(service, shot)
+
+
+@router.post("/films/episodes/{episode_id}/pictures")
+def queue_pictures(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    from app.services.film_pictures import FilmPictures
+
+    service, episode = _episode_for(db, user, episode_id, "manager")
+    if episode.status not in ("approved", "clips_complete"):
+        raise ValidationError("Setujui naskah episode ini dulu sebelum menggambar.")
+    return {"queued": FilmPictures(db).queue_episode(episode)}
 
 
 @router.post("/films/characters/{character_id}/redraw")

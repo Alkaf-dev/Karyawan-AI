@@ -10,6 +10,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.errors import ValidationError
 from app.models.base import utcnow
 from app.models.content import ContentAsset
 from app.models.film import FilmCharacter, FilmEpisode, FilmSeries, FilmShot
@@ -33,11 +34,15 @@ class FilmPictures:
     def _characters(self, series_id: uuid.UUID) -> dict[str, FilmCharacter]:
         return {c.key: c for c in self.db.scalars(select(FilmCharacter).where(FilmCharacter.series_id == series_id))}
 
-    def _active_keys(self, project_id: uuid.UUID) -> set[str]:
+    def _series_projects(self, series_id: uuid.UUID):
+        return select(FilmEpisode.project_id).where(FilmEpisode.series_id == series_id)
+
+    def _active_keys(self, series_id: uuid.UUID) -> set[str]:
+        """Keys with a job in flight anywhere in the series (a sheet is shared by all its episodes)."""
         return set(
             self.db.scalars(
                 select(LocalRenderJob.scene_key).where(
-                    LocalRenderJob.project_id == project_id,
+                    LocalRenderJob.project_id.in_(self._series_projects(series_id)),
                     LocalRenderJob.style == STYLE,
                     LocalRenderJob.status.in_(ACTIVE),
                 )
@@ -70,7 +75,7 @@ class FilmPictures:
                 c = characters.get(key)
                 if c and c not in on_screen:
                     on_screen.append(c)
-        busy = self._active_keys(episode.project_id)
+        busy = self._active_keys(series.id)
         batch = uuid.uuid4()
         added = 0
         for c in on_screen:
@@ -89,7 +94,7 @@ class FilmPictures:
     def _redraw(self, episode: FilmEpisode, key: str, prompt: str) -> None:
         for job in self.db.scalars(
             select(LocalRenderJob).where(
-                LocalRenderJob.project_id == episode.project_id,
+                LocalRenderJob.project_id.in_(self._series_projects(episode.series_id)),
                 LocalRenderJob.style == STYLE,
                 LocalRenderJob.scene_key == key,
                 LocalRenderJob.status.in_(ACTIVE),
@@ -113,9 +118,10 @@ class FilmPictures:
         episode = self.db.scalar(
             select(FilmEpisode).where(FilmEpisode.series_id == series.id).order_by(FilmEpisode.number.desc()).limit(1)
         )
+        if not episode:
+            raise ValidationError("Belum ada episode untuk menggambar lembar tokoh.")
         character.sheet_asset_id = None
-        if episode:
-            self._redraw(episode, f"{SHEET_PREFIX}{character.id}", sheet_prompt(series, character))
+        self._redraw(episode, f"{SHEET_PREFIX}{character.id}", sheet_prompt(series, character))
         self.db.commit()
 
     # ------------------------------------------------------------------ result

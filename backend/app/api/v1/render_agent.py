@@ -35,6 +35,8 @@ Agent = Depends(require_agent)
 
 class ClaimRequest(BaseModel):
     agent: str = Field(default="laptop", max_length=80)
+    # what this laptop can draw; absent = anime only (old agents)
+    styles: list[str] = Field(default_factory=lambda: ["anime"], max_length=10)
 
 
 class FailRequest(BaseModel):
@@ -47,7 +49,7 @@ class LocalRenderRequest(BaseModel):
 
 @router.post("/render-agent/claim", dependencies=[Agent])
 def claim(payload: ClaimRequest, db: DB):
-    job = LocalRenderService(db).claim(payload.agent)
+    job = LocalRenderService(db).claim(payload.agent, payload.styles)
     if not job:
         return Response(status_code=204)
     return {

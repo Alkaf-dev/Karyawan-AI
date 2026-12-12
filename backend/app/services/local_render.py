@@ -176,8 +176,9 @@ class LocalRenderService:
 
     # ------------------------------------------------------------------ agent side
 
-    def claim(self, agent: str) -> LocalRenderJob | None:
+    def claim(self, agent: str, styles: list[str] | None = None) -> LocalRenderJob | None:
         self.touch_agent(agent)
+        styles = styles or ["anime"]  # old agents never take film jobs
         now = utcnow()
         for job in self.db.scalars(select(LocalRenderJob).where(LocalRenderJob.status == "claimed")):
             claimed = _aware(job.claimed_at)
@@ -189,7 +190,9 @@ class LocalRenderService:
         for kind in ("image", "clip"):
             job = self.db.scalar(
                 select(LocalRenderJob)
-                .where(LocalRenderJob.status == "pending", LocalRenderJob.kind == kind)
+                .where(
+                    LocalRenderJob.status == "pending", LocalRenderJob.kind == kind, LocalRenderJob.style.in_(styles)
+                )
                 .order_by(LocalRenderJob.created_at, LocalRenderJob.scene_key)
                 .limit(1)
             )
