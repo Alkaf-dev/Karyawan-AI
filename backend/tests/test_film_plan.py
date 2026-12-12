@@ -220,3 +220,94 @@ def test_approving_the_plan_starts_episode_one(client, owner_headers, business, 
     assert client.post(f"/api/v1/films/series/{series['id']}/plan/approve", headers=owner_headers).status_code == 200
     listing = client.get(f"/api/v1/films/series?business_id={business['id']}", headers=owner_headers).json()
     assert len(listing[0]["episodes"]) == 1
+
+
+def _fake_by_model(monkeypatch, behaviour):
+    """behaviour(model) returns a reply dict or raises."""
+    _fake(monkeypatch, [_items(45)])
+    monkeypatch.setattr(settings, "visual_planning_fallback_models", "backup-model")
+    used: list[str] = []
+
+    def fake_llm(self, **kwargs):
+        used.append(kwargs["model"])
+        reply = behaviour(kwargs["model"])
+
+        class Result:
+            @staticmethod
+            def try_json():
+                return reply
+
+        return Result(), None
+
+    monkeypatch.setattr(ContentFactory, "_run_llm", fake_llm)
+    return used
+
+
+def test_busy_first_model_falls_back_to_the_next(client, owner_headers, business, monkeypatch):
+    from app.core.errors import ProviderBusyError
+
+    def behaviour(model):
+        if model == "free-model":
+            raise ProviderBusyError("busy until 14:00")
+        return _items(45)
+
+    used = _fake_by_model(monkeypatch, behaviour)
+    _budget(uuid.UUID(business["id"]))
+    series = _series(client, owner_headers, business)
+    _generate(client, owner_headers, series["id"])
+    assert used == ["free-model", "backup-model"]
+    got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
+    assert got["plan_status"] == "needs_approval" and len(got["items"]) == 45
+
+
+def test_all_models_busy_reports_the_first_busy_error(client, owner_headers, business, monkeypatch):
+    from app.core.errors import ProviderBusyError
+
+    def behaviour(model):
+        raise ProviderBusyError("first busy until 14:00" if model == "free-model" else "second busy until 15:00")
+
+    _fake_by_model(monkeypatch, behaviour)
+    _budget(uuid.UUID(business["id"]))
+    series = _series(client, owner_headers, business)
+    _generate(client, owner_headers, series["id"])
+    got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
+    assert got["plan_status"] == "draft_failed"
+    assert "until 14:00" in got["plan_error"] and "15:00" not in got["plan_error"]
+    assert got["items"] == []
+
+
+def test_unreadable_reply_is_reasked_then_succeeds(client, owner_headers, business, monkeypatch):
+    calls = _fake(monkeypatch, [["not", "an", "object"], _items(45)])
+    _budget(uuid.UUID(business["id"]))
+    series = _series(client, owner_headers, business)
+    _generate(client, owner_headers, series["id"])
+    assert calls["n"] == 2 and "tidak bisa dibaca" in prompts[1]
+    got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
+    assert got["plan_status"] == "needs_approval"
+
+
+def test_unreadable_replies_fail_after_two_reasks(client, owner_headers, business, monkeypatch):
+    calls = _fake(monkeypatch, ["garbage"])
+    _budget(uuid.UUID(business["id"]))
+    series = _series(client, owner_headers, business)
+    _generate(client, owner_headers, series["id"])
+    assert calls["n"] == 3
+    got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
+    assert got["plan_status"] == "draft_failed" and got["items"] == []
+
+
+def test_a_stuck_drafting_series_can_be_regenerated(client, owner_headers, business, monkeypatch):
+    from app.models.film import FilmSeries
+
+    _fake(monkeypatch, [_items(45)])
+    _budget(uuid.UUID(business["id"]))
+    series = _series(client, owner_headers, business)
+    db = SessionLocal()
+    try:
+        db.get(FilmSeries, uuid.UUID(series["id"])).plan_status = "drafting"
+        db.commit()
+    finally:
+        db.close()
+    _generate(client, owner_headers, series["id"])
+    got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
+    assert got["plan_status"] == "needs_approval"

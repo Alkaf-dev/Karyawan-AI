@@ -8,6 +8,10 @@ from app.models.business import Business
 from app.services.content_factory import ContentFactory
 
 
+class UnreadableReplyError(ValidationError):
+    """The model answered, but not with a JSON object."""
+
+
 def free_json_call(db: Session, business: Business, *, system: str, prompt: str, max_tokens: int) -> dict:
     factory = ContentFactory(db)
     planners = factory._visual_planners()
@@ -31,7 +35,7 @@ def free_json_call(db: Session, business: Business, *, system: str, prompt: str,
             continue
         data = result.try_json()
         if not isinstance(data, dict):
-            raise ValidationError("Balasan model tidak bisa dibaca.")
+            raise UnreadableReplyError("Balasan model tidak bisa dibaca.")
         return data
     assert busy is not None
     raise busy

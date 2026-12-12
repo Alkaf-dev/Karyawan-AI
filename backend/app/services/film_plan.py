@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError, NotFoundError, ValidationError
 from app.models.business import Business
 from app.models.film import FilmPlanItem, FilmSeries
-from app.services.film_llm import free_json_call
+from app.services.film_llm import UnreadableReplyError, free_json_call
 from app.services.film_rules import FORBIDDEN_ON_SCREEN
 
 log = logging.getLogger(__name__)
@@ -96,13 +96,15 @@ class FilmPlanWriter:
         items: list[dict] | None = None
         try:
             for _ in range(MAX_REASKS + 1):
-                data = free_json_call(
-                    self.db, business, system=SYSTEM, prompt=build_prompt(series, problem), max_tokens=8000
-                )
                 try:
+                    data = free_json_call(
+                        self.db, business, system=SYSTEM, prompt=build_prompt(series, problem), max_tokens=8000
+                    )
                     items = parse_items(data)
                     break
-                except ValidationError as exc:
+                except (UnreadableReplyError, ValidationError) as exc:
+                    if isinstance(exc, ValidationError) and not isinstance(exc, UnreadableReplyError)                             and exc.message.startswith("Model gratis"):
+                        raise
                     problem = exc.message
             if items is None:
                 return self._fail(series.id, problem)

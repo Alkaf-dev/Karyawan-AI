@@ -139,8 +139,7 @@ def write_plan(series_id: uuid.UUID, user: CurrentUser, db: DB):
     service, series = _series_for(db, user, series_id, "manager")
     if service.plan_in_use(series.id):
         raise ValidationError("Daftar episode sudah dipakai; sunting per item saja.")
-    if series.plan_status == "drafting":
-        return _series(service, series)
+    # A series stuck in "drafting" (worker died) may be regenerated: no timestamp is kept, so always allow it.
     series.plan_status = "drafting"
     series.plan_error = ""
     db.commit()
