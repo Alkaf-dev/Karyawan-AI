@@ -385,6 +385,9 @@ class FilmService:
         unknown = [k for k in changes if k not in allowed]
         if unknown:
             raise ValidationError("Kolom tidak bisa disunting: " + ", ".join(unknown))
+        empty = [k for k, v in changes.items() if v is None and k != "dialogue"]
+        if empty:
+            raise ValidationError("Kolom tidak boleh kosong (null): " + ", ".join(empty))
         episode = self.db.get(FilmEpisode, shot.episode_id)
         if episode.status not in {"needs_approval", "approved", "clips_complete"}:
             raise ValidationError("Adegan belum bisa disunting pada status episode sekarang.")

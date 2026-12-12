@@ -238,3 +238,18 @@ def test_edit_cannot_put_the_prophet_on_screen(client, owner_headers, business, 
     for frame in ("Nabi stands on the hill", "Hajar runs between the hills"):
         r = client.patch(f"/api/v1/films/shots/{shot['id']}", headers=owner_headers, json={"start_frame": frame})
         assert r.status_code == 422, r.text
+
+
+def test_null_unknown_keys_and_viewer_are_refused(client, owner_headers, business, monkeypatch, other_user):
+    series, episode = _drafted(client, owner_headers, business, monkeypatch)
+    shot = _episode(client, owner_headers, episode["id"])["shots"][4]
+    url = f"/api/v1/films/shots/{shot['id']}"
+    for key in ("camera", "start_frame", "location", "narration", "ambience", "actions"):
+        assert client.patch(url, headers=owner_headers, json={key: None}).status_code == 422, key
+    assert client.patch(url, headers=owner_headers, json={"bogus": "x"}).status_code == 422
+    assert client.patch(url, headers=owner_headers, json={"narration": ""}).status_code == 200
+    assert client.patch(url, headers=owner_headers, json={"dialogue": None}).status_code == 200
+    after = _episode(client, owner_headers, episode["id"])["shots"][4]
+    assert after["camera"] == shot["camera"] and after["start_frame"] == shot["start_frame"]
+    denied = client.post(f"/api/v1/films/episodes/{episode['id']}/approve", headers=other_user["headers"])
+    assert denied.status_code in (403, 404)  # the viewer user has no access to this business (hidden as 404)

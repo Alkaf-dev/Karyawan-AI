@@ -268,6 +268,8 @@ class RejectBody(BaseModel):
 
 
 class ShotEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+
     camera: str | None = Field(default=None, max_length=500)
     start_frame: str | None = Field(default=None, max_length=4000)
     location: str | None = Field(default=None, max_length=500)
