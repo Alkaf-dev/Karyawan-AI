@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError, ValidationError
 from app.models.business import Business
-from app.models.film import FilmCharacter, FilmEpisode, FilmSeries, FilmShot
+from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 
 DEFAULT_STYLE = "3D animated feature film, soft warm lighting, rich textures"
 DEFAULT_FRAME_CHARACTERS = [
@@ -85,6 +85,125 @@ class FilmService:
         self.db.commit()
         self.db.refresh(character)
         return character
+
+    # ------------------------------------------------------------------ plan
+
+    PLAN_FIELDS = ("title", "era", "summary", "key_events", "source_book")
+
+    def get_plan_item(self, item_id: uuid.UUID) -> FilmPlanItem:
+        item = self.db.get(FilmPlanItem, item_id)
+        if not item:
+            raise NotFoundError("Plan item not found.")
+        return item
+
+    def plan_items(self, series_id: uuid.UUID) -> list[FilmPlanItem]:
+        return list(
+            self.db.scalars(
+                select(FilmPlanItem).where(FilmPlanItem.series_id == series_id).order_by(FilmPlanItem.position)
+            )
+        )
+
+    def plan_in_use(self, series_id: uuid.UUID) -> bool:
+        return any(i.episode_id for i in self.plan_items(series_id))
+
+    def _renumber(self, ordered: list[FilmPlanItem]) -> None:
+        # Two passes so the unique (series, position) constraint never collides mid-way.
+        for index, item in enumerate(ordered):
+            item.position = 100000 + index
+        self.db.flush()
+        for index, item in enumerate(ordered, start=1):
+            item.position = index
+        self.db.flush()
+
+    def _touch_plan(self, series_id: uuid.UUID) -> None:
+        series = self.get_series(series_id)
+        if series.plan_status == "approved":
+            series.plan_status = "needs_approval"
+
+    @staticmethod
+    def _clean_fields(fields: dict) -> dict:
+        clean: dict = {}
+        for name in FilmService.PLAN_FIELDS:
+            if name not in fields or fields[name] is None:
+                continue
+            value = fields[name]
+            if name == "key_events":
+                value = [str(e).strip() for e in value if str(e).strip()]
+            else:
+                value = str(value).strip()
+                if name == "title" and not value:
+                    raise ValidationError("Judul tidak boleh kosong.")
+                value = value[:300] if name in {"title", "source_book"} else value[:120] if name == "era" else value
+            clean[name] = value
+        return clean
+
+    def edit_plan_item(self, item: FilmPlanItem, changes: dict) -> FilmPlanItem:
+        for name, value in self._clean_fields(changes).items():
+            setattr(item, name, value)
+        self._touch_plan(item.series_id)
+        self.db.commit()
+        self.db.refresh(item)
+        return item
+
+    def add_plan_item(self, series: FilmSeries, after_position: int, fields: dict) -> FilmPlanItem:
+        items = self.plan_items(series.id)
+        after_position = max(0, min(after_position, len(items)))
+        locked = max((i.position for i in items if i.episode_id), default=0)
+        if after_position < locked:
+            raise ValidationError("Tidak bisa menyisipkan sebelum episode yang sudah dibuat.")
+        clean = self._clean_fields(fields)
+        if not clean.get("title"):
+            raise ValidationError("Judul tidak boleh kosong.")
+        item = FilmPlanItem(series_id=series.id, position=-1, **clean)
+        self.db.add(item)
+        self.db.flush()
+        items.insert(after_position, item)
+        self._renumber(items)
+        self._touch_plan(series.id)
+        self.db.commit()
+        self.db.refresh(item)
+        return item
+
+    def delete_plan_item(self, item: FilmPlanItem) -> None:
+        if item.episode_id:
+            raise ValidationError("Episode ini sudah dibuat; tidak bisa dihapus.")
+        series_id = item.series_id
+        self.db.delete(item)
+        self.db.flush()
+        self._renumber(self.plan_items(series_id))
+        self._touch_plan(series_id)
+        self.db.commit()
+
+    def move_plan_item(self, item: FilmPlanItem, new_position: int) -> FilmPlanItem:
+        if item.episode_id:
+            raise ValidationError("Episode ini sudah dibuat; tidak bisa dipindah.")
+        items = self.plan_items(item.series_id)
+        new_position = max(1, min(new_position, len(items)))
+        locked = max((i.position for i in items if i.episode_id), default=0)
+        if new_position <= locked:
+            raise ValidationError("Tidak bisa dipindah ke depan episode yang sudah dibuat.")
+        items.remove(item)
+        items.insert(new_position - 1, item)
+        self._renumber(items)
+        self._touch_plan(item.series_id)
+        self.db.commit()
+        self.db.refresh(item)
+        return item
+
+    def create_next_episode(self, series: FilmSeries):
+        """Starts the next episode from the plan. Implemented with the episode writer (Task 4)."""
+        return None
+
+    def approve_plan(self, series: FilmSeries, user) -> FilmSeries:
+        if series.plan_status != "needs_approval":
+            raise ValidationError("Daftar episode belum siap disetujui.")
+        series.plan_status = "approved"
+        self.db.commit()
+        has_episode = self.db.scalar(select(FilmEpisode.id).where(FilmEpisode.series_id == series.id).limit(1))
+        if not has_episode:
+            self.create_next_episode(series)
+        self.db.refresh(series)
+        return series
 
     def episode_summaries(self, series_id: uuid.UUID) -> list[dict]:
         episodes = self.db.scalars(
