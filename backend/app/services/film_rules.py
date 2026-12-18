@@ -22,6 +22,10 @@ FORBIDDEN_ON_SCREEN: tuple[str, ...] = (
     "husain", "ali bin abi thalib",
     "muhamad", "ishak", "ismael", "yakub", "sara", "aisha", "khadija", "fatima",
     "husein", "husayn", "hussein",
+    "abdullah", "ali", "luth", "lut", "ya'qub", "ya’qub",
+    "saudah", "sawdah", "ummu habibah", "juwairiyah", "shafiyyah", "safiyyah", "maimunah", "mariyah",
+    "maria al-qibtiyya", "maria al-qibtiyyah", "mariyah al-qibtiyyah",
+    "ruqayyah", "ummu kultsum", "ummu kulthum",
 )
 
 RULES_LINE = (
@@ -124,6 +128,7 @@ def validate_shots(
         dialogue = _get(shot, "dialogue")
         speaker = ""
         line = ""
+        tone_text = ""
         if dialogue is not None and not isinstance(dialogue, dict):
             problems.append(f"{label}: dialog tidak valid")
         elif dialogue is not None:
@@ -131,6 +136,7 @@ def validate_shots(
             if not all(isinstance(v, str) and v.strip() for v in (speaker, tone, line)):
                 problems.append(f"{label}: dialog harus punya pembicara, nada, dan kalimat")
                 speaker, line = _text(speaker), _text(line)
+            tone_text = _text(tone)
         for key in keys:
             if key not in characters:
                 problems.append(f"{label}: tokoh {key} tidak dikenal")
@@ -158,6 +164,8 @@ def validate_shots(
                 ("start_frame", _text(_get(shot, "start_frame"))),
                 ("camera", _text(_get(shot, "camera"))),
                 ("location", _text(_get(shot, "location"))),
+                ("ambience", _text(_get(shot, "ambience"))),
+                ("nada dialog", tone_text),
                 ("pembicara", speaker),
             ] + [("aksi", t) for t in texts]
             for field, text in fields:
@@ -174,13 +182,26 @@ def validate_shots(
     return problems
 
 
-def has_missing_reference(shots: Iterable[FilmShot | dict]) -> bool:
+def _all_texts(shot) -> list[str]:
+    dialogue = _get(shot, "dialogue")
+    texts = [_text(_get(shot, name)) for name in (
+        "narration", "source_ref", "start_frame", "camera", "location", "ambience", "part_title")]
+    if isinstance(dialogue, dict):
+        texts += [_text(dialogue.get(k)) for k in ("line", "tone", "speaker")]
+    actions = _get(shot, "actions")
+    if isinstance(actions, list):
+        texts += [_text(a.get("text")) for a in actions if isinstance(a, dict)]
+    return texts
+
+
+def has_missing_reference(shots: Iterable[FilmShot | dict], extra_texts: Iterable[str] = ()) -> bool:
+    """True when the marker appears in any text of any shot (or in the extra texts, e.g. title and lesson)."""
     marker = MISSING_REF.lower()
+    for text in extra_texts:
+        if marker in _text(text).lower():
+            return True
     for shot in shots:
-        dialogue = _get(shot, "dialogue")
-        line = dialogue.get("line") if isinstance(dialogue, dict) else ""
-        texts = [_text(_get(shot, "narration")), _text(line), _text(_get(shot, "source_ref"))]
-        if any(marker in t.lower() for t in texts):
+        if any(marker in t.lower() for t in _all_texts(shot)):
             return True
     return False
 

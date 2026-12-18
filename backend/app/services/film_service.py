@@ -19,6 +19,8 @@ from app.services.media import probe_duration_seconds
 
 log = logging.getLogger(__name__)
 
+APPROVED_STATES = ("approved", "clips_complete")
+
 DEFAULT_STYLE = "3D animated feature film, soft warm lighting, rich textures"
 DEFAULT_FRAME_CHARACTERS = [
     {"key": "UMAR", "name": "Umar", "kind": "frame",
@@ -47,6 +49,26 @@ def wib_today(now: datetime | None = None) -> date:
     return (now.astimezone(timezone.utc) + timedelta(hours=7)).date()
 
 
+DRAFT_STALE_AFTER = timedelta(minutes=15)
+
+
+def draft_is_stale(started_at: datetime | None, now: datetime | None = None) -> bool:
+    """A drafting job with no start time, or started over 15 minutes ago, is presumed dead."""
+    if started_at is None:
+        return True
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - started_at > DRAFT_STALE_AFTER
+
+
+def iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
 def _clock(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
 
@@ -69,6 +91,23 @@ class FilmService:
         self.db.flush()
         for item in DEFAULT_FRAME_CHARACTERS:
             self.db.add(FilmCharacter(series_id=series.id, **item))
+        self.db.commit()
+        self.db.refresh(series)
+        return series
+
+    def update_series(self, series: FilmSeries, changes: dict) -> FilmSeries:
+        if "extra_forbidden" in changes:
+            terms = changes["extra_forbidden"]
+            if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+                raise ValidationError("Daftar nama terlarang harus berupa daftar teks.")
+            series.extra_forbidden = list(dict.fromkeys(t.strip() for t in terms if t.strip()))
+        if "rules_note" in changes:
+            series.rules_note = str(changes["rules_note"]).strip()
+        if "style" in changes:
+            style = str(changes["style"]).strip()
+            if not style:
+                raise ValidationError("Gaya visual tidak boleh kosong.")
+            series.style = style
         self.db.commit()
         self.db.refresh(series)
         return series
@@ -255,9 +294,14 @@ class FilmService:
             target_seconds=target_seconds,
             status="drafting",
             error="",
+            draft_started_at=utcnow(),
         )
         self.db.add(episode)
-        self.db.flush()
+        try:
+            self.db.flush()
+        except IntegrityError as exc:  # another request already made this plan item's episode
+            self.db.rollback()
+            raise ValidationError("Episode untuk item ini sudah dibuat.") from exc
         item.episode_id = episode.id
         self.db.commit()
         self.db.refresh(episode)
@@ -294,8 +338,13 @@ class FilmService:
             raise ValidationError("Daftar episode belum siap disetujui.")
         series.plan_status = "approved"
         self.db.commit()
-        has_episode = self.db.scalar(select(FilmEpisode.id).where(FilmEpisode.series_id == series.id).limit(1))
-        if not has_episode:
+        last = self.db.scalar(
+            select(FilmEpisode).where(FilmEpisode.series_id == series.id).order_by(FilmEpisode.number.desc()).limit(1)
+        )
+        if last is not None:
+            if last.status in APPROVED_STATES:  # the plan was edited after approving: carry on with the next one
+                self._write_next_after(last)
+        else:
             try:
                 self.create_next_episode(series)
             except Exception as exc:  # noqa: BLE001 - the plan stays approved; tell the owner what failed
@@ -341,7 +390,10 @@ class FilmService:
         pending = [s.number for s in shots if s.approval == "rewrite_requested"]
         if pending:
             raise ValidationError("Adegan " + ", ".join(map(str, pending)) + " masih menunggu ditulis ulang.")
-        flagged = [s.number for s in shots if has_missing_reference([s])]
+        extra = [episode.title, episode.lesson]
+        flagged = [s.number for s in shots if has_missing_reference([s], extra)]
+        if not flagged and has_missing_reference([], extra):
+            raise ValidationError("Masih ada [PERLU RUJUKAN] di judul atau pelajaran episode.")
         if flagged:
             raise ValidationError("Masih ada [PERLU RUJUKAN] di adegan " + ", ".join(map(str, flagged)) + ".")
         for shot in shots:
@@ -451,6 +503,11 @@ class FilmService:
             setattr(shot, key, candidate[key])
         if content_changed and was_approved:
             shot.approval = "needs_approval"
+        if content_changed and shot.clip_asset_id:
+            # The old clip no longer matches the script: ask for a retake.
+            shot.clip_asset_id = None
+            if episode.status == "clips_complete":
+                episode.status = "approved"
         self.db.commit()
         self.db.refresh(shot)
         if frame_changed and was_approved:
@@ -461,14 +518,24 @@ class FilmService:
         return shot
 
     def approve_shot(self, shot: FilmShot, user) -> FilmShot:
+        from app.services.audit import record_audit
         from app.services.film_rules import has_missing_reference
 
         episode = self.db.get(FilmEpisode, shot.episode_id)
         if episode.status not in {"approved", "clips_complete"} or shot.approval != "needs_approval":
             raise ValidationError("Adegan ini tidak bisa disetujui sekarang.")
-        if has_missing_reference([shot]):
+        if has_missing_reference([shot], [episode.title, episode.lesson]):
             raise ValidationError(f"Masih ada [PERLU RUJUKAN] di adegan {shot.number}.")
         shot.approval = "approved"
+        record_audit(
+            self.db,
+            action="film.shot_approved",
+            user_id=user.id,
+            business_id=episode.business_id,
+            entity_type="film_shot",
+            entity_id=str(shot.id),
+            details={"number": shot.number, "episode_number": episode.number},
+        )
         self.db.commit()
         self.db.refresh(shot)
         return shot
@@ -494,6 +561,7 @@ class FilmService:
                     "number": ep.number,
                     "title": ep.title,
                     "status": ep.status,
+                    "draft_started_at": iso(ep.draft_started_at),
                     "shots_total": total,
                     "clips_done": done,
                 }
@@ -553,6 +621,26 @@ class FilmService:
         by_id = {s.id: s for s in self.db.scalars(select(FilmShot).where(FilmShot.id.in_(ids)))}
         return [by_id[i] for i in ids if i in by_id and by_id[i].approval == "approved"]
 
+    def _failed_frames(self, episode: FilmEpisode, shots: list[FilmShot]) -> set[uuid.UUID]:
+        """Shots whose newest picture job failed (so the pack can offer a redraw instead of waiting)."""
+        from app.models.local_render import LocalRenderJob
+
+        wanted = {f"film-shot:{s.id}": s.id for s in shots if s.frame_asset_id is None}
+        if not wanted:
+            return set()
+        latest: dict[str, str] = {}
+        for job in self.db.scalars(
+            select(LocalRenderJob)
+            .where(
+                LocalRenderJob.project_id == episode.project_id,
+                LocalRenderJob.style == "film3d",
+                LocalRenderJob.scene_key.in_(list(wanted)),
+            )
+            .order_by(LocalRenderJob.created_at)
+        ):
+            latest[job.scene_key] = job.status  # later rows overwrite earlier ones
+        return {wanted[key] for key, status in latest.items() if status == "failed"}
+
     def flow_pack(self, episode: FilmEpisode) -> dict:
         from app.services.film_rules import build_flow_prompt
 
@@ -561,6 +649,7 @@ class FilmService:
         by_key = {c.key: c for c in characters}
         shots = self._shots(episode.id)
         today = {s.id for s in self.today_quota(episode.business_id)}
+        failed = self._failed_frames(episode, shots)
         out = []
         for s in shots:
             approved = s.approval == "approved"
@@ -578,7 +667,8 @@ class FilmService:
                     "approval": s.approval,
                     "flow_prompt": build_flow_prompt(series, by_key, s) if approved else None,
                     "frame_url": self._asset_url(s.frame_asset_id),
-                    "frame_pending": approved and s.frame_asset_id is None,
+                    "frame_pending": approved and s.frame_asset_id is None and s.id not in failed,
+                    "frame_failed": approved and s.frame_asset_id is None and s.id in failed,
                     "sheet_urls": sheets,
                     "clip_url": self._asset_url(s.clip_asset_id),
                     "mode": "Frames to Video",
@@ -595,7 +685,8 @@ class FilmService:
             "progress": {"done": sum(1 for s in shots if s.clip_asset_id), "total": len(shots)},
             "today": [str(s.id) for s in shots if s.id in today],
             "characters": [
-                {"key": c.key, "name": c.name, "sheet_url": self._asset_url(c.sheet_asset_id)} for c in characters
+                {"id": str(c.id), "key": c.key, "name": c.name, "sheet_url": self._asset_url(c.sheet_asset_id)}
+                for c in characters
             ],
             "shots": out,
         }

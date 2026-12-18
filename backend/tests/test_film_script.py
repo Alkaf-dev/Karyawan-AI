@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.errors import ProviderBusyError
+from app.models.base import utcnow
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.content_factory import ContentFactory
 
@@ -64,11 +66,17 @@ def _part(first: int, count: int, frame: bool) -> dict:
     return {"shots": [_shot(first + i, frame) for i in range(count)]}
 
 
+def _story() -> list:
+    return [_part(3, 12, False), _part(15, 6, False), _part(21, 12, False), _part(33, 4, False)]
+
+
 def _outline(parts=None, title="Judul Naskah", lesson="Tawakal kepada Allah") -> dict:
     parts = parts or [
         {"title": "Pembuka", "shots": 2, "summary": "Umar bertanya.", "source_ref": SOURCE},
-        {"title": "Perjalanan", "shots": 18, "summary": "Cerita.", "source_ref": SOURCE},
-        {"title": "Ujian", "shots": 16, "summary": "Cerita.", "source_ref": SOURCE},
+        {"title": "Perjalanan", "shots": 12, "summary": "Cerita.", "source_ref": SOURCE},
+        {"title": "Persiapan", "shots": 6, "summary": "Cerita.", "source_ref": SOURCE},
+        {"title": "Ujian", "shots": 12, "summary": "Cerita.", "source_ref": SOURCE},
+        {"title": "Akhir", "shots": 4, "summary": "Cerita.", "source_ref": SOURCE},
         {"title": "Penutup", "shots": 2, "summary": "Pelajaran.", "source_ref": SOURCE},
     ]
     return {
@@ -80,7 +88,7 @@ def _outline(parts=None, title="Judul Naskah", lesson="Tawakal kepada Allah") ->
 
 
 def _clean_run() -> list:
-    return [_outline(), _part(1, 2, True), _part(3, 18, False), _part(21, 16, False), _part(37, 2, True)]
+    return [_outline(), _part(1, 2, True), *_story(), _part(37, 2, True)]
 
 
 def _budget(business_id):
@@ -166,7 +174,7 @@ def test_episode_script_has_38_shots_of_8_seconds(client, owner_headers, busines
         assert companion and companion.kind == "companion"
     finally:
         db.close()
-    assert len(prompts) == 5
+    assert len(prompts) == 7
     for p in prompts:
         assert SOURCE in p and "[PERLU RUJUKAN]" in p
 
@@ -218,12 +226,12 @@ def test_bad_shots_are_repaired_then_fail_cleanly(client, owner_headers, busines
 
     # variant: the second attempt is clean
     series2 = _approved_series(client, owner_headers, business)
-    good = [_part(1, 2, True), _part(3, 18, False), _part(21, 16, False), _part(37, 2, True)]
+    good = [_part(1, 2, True), *_story(), _part(37, 2, True)]
     _fake(monkeypatch, [_outline(), bad, *good])
     response = _next(client, owner_headers, series2["id"])
     episode = _episode(client, owner_headers, response.json()["id"])
     assert episode["status"] == "needs_approval" and len(episode["shots"]) == 38
-    assert len(prompts) == 6  # exactly 2 calls for the first part
+    assert len(prompts) == 8  # exactly 2 calls for the first part
 
 
 def test_busy_model_marks_draft_failed_and_retry_starts_over(client, owner_headers, business, monkeypatch):
@@ -300,7 +308,9 @@ def test_stuck_drafting_episode_can_be_regenerated(client, owner_headers, busine
     first = _next(client, owner_headers, series["id"]).json()
     db = SessionLocal()
     try:
-        db.get(FilmEpisode, uuid.UUID(first["id"])).status = "drafting"
+        stuck = db.get(FilmEpisode, uuid.UUID(first["id"]))
+        stuck.status = "drafting"
+        stuck.draft_started_at = utcnow() - timedelta(minutes=16)
         db.commit()
     finally:
         db.close()

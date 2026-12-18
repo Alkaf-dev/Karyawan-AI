@@ -30,6 +30,8 @@ class FilmSeries(UUIDPrimaryKeyMixin, Base):
     # none | drafting | draft_failed | needs_approval | approved
     plan_status: Mapped[str] = mapped_column(String(20), default="none")
     plan_error: Mapped[str] = mapped_column(String(1000), default="")
+    # When plan drafting last started (a stuck "drafting" may be rewritten after a while).
+    draft_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -67,6 +69,7 @@ class FilmCharacter(UUIDPrimaryKeyMixin, Base):
 
 class FilmEpisode(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "film_episodes"
+    __table_args__ = (UniqueConstraint("plan_item_id", name="uq_film_episode_plan_item"),)
 
     series_id: Mapped[uuid.UUID] = _fk("film_series")
     business_id: Mapped[uuid.UUID] = _fk("businesses")
@@ -82,6 +85,7 @@ class FilmEpisode(UUIDPrimaryKeyMixin, Base):
     # drafting | draft_failed | needs_approval | approved | clips_complete
     status: Mapped[str] = mapped_column(String(30), default="drafting")
     error: Mapped[str] = mapped_column(String(1000), default="")
+    draft_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -89,6 +93,7 @@ class FilmEpisode(UUIDPrimaryKeyMixin, Base):
 
 class FilmShot(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "film_shots"
+    __table_args__ = (UniqueConstraint("episode_id", "number", name="uq_film_shot_episode_number"),)
 
     episode_id: Mapped[uuid.UUID] = _fk("film_episodes")
     number: Mapped[int] = mapped_column(Integer, nullable=False)  # 1-based

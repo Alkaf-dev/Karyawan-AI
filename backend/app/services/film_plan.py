@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, NotFoundError, ValidationError
+from app.models.base import utcnow
 from app.models.business import Business
 from app.models.film import FilmPlanItem, FilmSeries
 from app.services.film_llm import UnreadableReplyError, free_json_call
@@ -90,6 +91,7 @@ class FilmPlanWriter:
         business = self.db.get(Business, series.business_id)
         series.plan_status = "drafting"
         series.plan_error = ""
+        series.draft_started_at = utcnow()
         self.db.commit()
 
         problem = ""
@@ -98,7 +100,7 @@ class FilmPlanWriter:
             for _ in range(MAX_REASKS + 1):
                 try:
                     data = free_json_call(
-                        self.db, business, system=SYSTEM, prompt=build_prompt(series, problem), max_tokens=8000
+                        self.db, business, system=SYSTEM, prompt=build_prompt(series, problem), max_tokens=16000
                     )
                     items = parse_items(data)
                     break

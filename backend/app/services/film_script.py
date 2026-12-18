@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError, ValidationError
+from app.models.base import utcnow
 from app.models.business import Business
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.film_llm import UnreadableReplyError, free_json_call
@@ -27,6 +28,7 @@ from app.services.film_rules import (
 log = logging.getLogger(__name__)
 
 REPAIR_ATTEMPTS = 2
+MAX_PART_SHOTS = 12
 FRAME_SHOTS = 2
 OPENING = "Pembuka"
 CLOSING = "Penutup"
@@ -77,6 +79,7 @@ class FilmScriptWriter:
         self.db.execute(delete(FilmShot).where(FilmShot.episode_id == episode.id))
         episode.status = "drafting"
         episode.error = ""
+        episode.draft_started_at = utcnow()
         self.db.commit()
         try:
             self._write(episode.id)
@@ -299,6 +302,8 @@ class FilmScriptWriter:
                         "frame": False,
                     }
                 )
+            if not problems:
+                parts = self._split_parts(parts)
         if parts and not problems:
             first, last = parts[0], parts[-1]
             if first["title"].lower() != OPENING.lower() or first["shots"] != FRAME_SHOTS:
@@ -317,6 +322,7 @@ class FilmScriptWriter:
         if not isinstance(raw_characters, list):
             raise _Invalid(["'characters' harus berupa daftar"])
         banned: list[str] = []
+        empty: list[str] = []
         for entry in raw_characters:
             if not isinstance(entry, dict):
                 continue
@@ -325,19 +331,37 @@ class FilmScriptWriter:
                 continue
             name = _text(entry.get("name"), 120) or key.title()
             description = _text(entry.get("description"))
+            if not description:
+                empty.append(f"tokoh {key} harus punya deskripsi (rupa, bahasa Inggris)")
+                continue
             hits = forbidden_terms_in(f"{key} {name} {description}", extra_forbidden)
             if hits:
                 banned.append(f"tokoh {key} memuat '{hits[0]}' yang tidak boleh tampil di layar")
                 continue
             characters.append({"key": key, "name": name, "description": description})
-        if banned:
-            raise _Invalid(banned)
+        if banned or empty:
+            raise _Invalid([*banned, *empty])
         return {
             "title": _text(data.get("title"), 300),
             "lesson": _text(data.get("lesson"), 500),
             "characters": characters,
             "parts": parts,
         }
+
+    @staticmethod
+    def _split_parts(parts: list[dict]) -> list[dict]:
+        """Cut any part larger than MAX_PART_SHOTS into near-equal chunks that keep its summary and source."""
+        out: list[dict] = []
+        for part in parts:
+            total = part["shots"]
+            if total <= MAX_PART_SHOTS:
+                out.append(part)
+                continue
+            chunks = math.ceil(total / MAX_PART_SHOTS)
+            base, extra = divmod(total, chunks)
+            for index in range(chunks):
+                out.append({**part, "shots": base + (1 if index < extra else 0)})
+        return out
 
     def _context(self, series: FilmSeries, item: FilmPlanItem, characters: list[FilmCharacter]) -> str:
         forbidden = ", ".join(sorted({*FORBIDDEN_ON_SCREEN, *[str(x) for x in (series.extra_forbidden or [])]}))

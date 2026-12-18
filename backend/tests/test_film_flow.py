@@ -273,7 +273,7 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _clean_film_jobs():
+def _clean_film_jobs(client):  # client: the app has made the tables
     """The test database is shared: film picture jobs must not leak into other tests' claims."""
 
     def wipe():

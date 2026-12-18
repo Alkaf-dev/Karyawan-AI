@@ -8,11 +8,12 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.core.deps import CurrentUser, DB, require_business_access
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.film_rules import build_flow_prompt
-from app.services.film_service import MAX_CLIP_BYTES, FilmService
+from app.services.film_service import MAX_CLIP_BYTES, FilmService, draft_is_stale, iso
+from app.models.base import utcnow
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["films"])
@@ -21,6 +22,14 @@ router = APIRouter(tags=["films"])
 class SeriesCreate(BaseModel):
     business_id: uuid.UUID
     title: str = Field(min_length=1, max_length=300)
+
+
+class SeriesEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    extra_forbidden: list[str] | None = Field(default=None, max_length=200)
+    rules_note: str | None = Field(default=None, max_length=4000)
+    style: str | None = Field(default=None, max_length=400)
 
 
 class CharacterCreate(BaseModel):
@@ -51,6 +60,7 @@ def _series(service: FilmService, s: FilmSeries, *, with_episodes: bool = False)
         "extra_forbidden": list(s.extra_forbidden or []),
         "plan_status": s.plan_status,
         "plan_error": s.plan_error,
+        "draft_started_at": iso(s.draft_started_at),
         "characters": [_character(c) for c in service.characters(s.id)],
     }
     if with_episodes:
@@ -63,6 +73,16 @@ def create_series(payload: SeriesCreate, user: CurrentUser, db: DB):
     business = require_business_access(db, user, payload.business_id, minimum_role="manager")
     service = FilmService(db)
     return _series(service, service.create_series(business, payload.title))
+
+
+@router.patch("/films/series/{series_id}")
+def edit_series(series_id: uuid.UUID, payload: SeriesEdit, user: CurrentUser, db: DB):
+    service, series = _series_for(db, user, series_id, "manager")
+    changes = payload.model_dump(exclude_unset=True)
+    empty = [k for k, v in changes.items() if v is None]
+    if empty:
+        raise ValidationError("Kolom tidak boleh kosong (null): " + ", ".join(empty))
+    return _series(service, service.update_series(series, changes))
 
 
 @router.get("/films/series")
@@ -117,6 +137,7 @@ def _plan(service: FilmService, s: FilmSeries) -> dict:
         "series_id": str(s.id),
         "plan_status": s.plan_status,
         "plan_error": s.plan_error,
+        "draft_started_at": iso(s.draft_started_at),
         "items": [_plan_item(i) for i in service.plan_items(s.id)],
     }
 
@@ -141,9 +162,11 @@ def write_plan(series_id: uuid.UUID, user: CurrentUser, db: DB):
     service, series = _series_for(db, user, series_id, "manager")
     if service.plan_in_use(series.id):
         raise ValidationError("Daftar episode sudah dipakai; sunting per item saja.")
-    # A series stuck in "drafting" (worker died) may be regenerated: no timestamp is kept, so always allow it.
+    if series.plan_status == "drafting" and not draft_is_stale(series.draft_started_at):
+        raise ConflictError("Daftar episode masih ditulis. Tunggu sekitar 15 menit sebelum menulis ulang.")
     series.plan_status = "drafting"
     series.plan_error = ""
+    series.draft_started_at = utcnow()
     db.commit()
     from app.workers.tasks import write_film_plan
 
@@ -206,6 +229,7 @@ def _episode_head(e: FilmEpisode) -> dict:
         "target_seconds": e.target_seconds,
         "status": e.status,
         "error": e.error,
+        "draft_started_at": iso(e.draft_started_at),
         "plan_item_id": str(e.plan_item_id) if e.plan_item_id else None,
     }
 
@@ -255,8 +279,11 @@ def regenerate_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     service, episode = _episode_for(db, user, episode_id, "manager")
     if episode.status not in {"drafting", "draft_failed", "needs_approval"}:
         raise ValidationError("Naskah episode ini tidak bisa ditulis ulang pada status sekarang.")
+    if episode.status == "drafting" and not draft_is_stale(episode.draft_started_at):
+        raise ConflictError("Naskah episode masih ditulis. Tunggu sekitar 15 menit sebelum menulis ulang.")
     episode.status = "drafting"
     episode.error = ""
+    episode.draft_started_at = utcnow()
     db.commit()
     service.queue_script(episode.id)
     db.refresh(episode)

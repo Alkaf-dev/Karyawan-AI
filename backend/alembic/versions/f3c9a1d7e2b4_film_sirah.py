@@ -40,6 +40,7 @@ def upgrade() -> None:
         sa.Column("extra_forbidden", sa.JSON(), nullable=False),
         sa.Column("plan_status", sa.String(length=20), nullable=False),
         sa.Column("plan_error", sa.String(length=1000), nullable=False),
+        sa.Column("draft_started_at", sa.DateTime(timezone=True), nullable=True),
         _created(),
         sa.ForeignKeyConstraint(["business_id"], ["businesses.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
@@ -93,6 +94,7 @@ def upgrade() -> None:
         sa.Column("target_seconds", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(length=30), nullable=False),
         sa.Column("error", sa.String(length=1000), nullable=False),
+        sa.Column("draft_started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("approved_by_user_id", sa.Uuid(), nullable=True),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
         _created(),
@@ -101,6 +103,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["project_id"], ["content_projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["plan_item_id"], ["film_plan_items.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("plan_item_id", name="uq_film_episode_plan_item"),
     )
     op.create_index("ix_film_episodes_series_id", "film_episodes", ["series_id"])
     op.create_index("ix_film_episodes_business_id", "film_episodes", ["business_id"])
@@ -129,6 +132,7 @@ def upgrade() -> None:
         _created(),
         sa.ForeignKeyConstraint(["episode_id"], ["film_episodes.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("episode_id", "number", name="uq_film_shot_episode_number"),
     )
     op.create_index("ix_film_shots_episode_id", "film_shots", ["episode_id"])
 
