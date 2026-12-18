@@ -1,7 +1,8 @@
 "use client";
 
-// The daily Google Flow pack: per approved shot the owner copies the prompt, downloads the starting
-// picture and character sheets, makes the clip in Flow, then uploads the MP4 here.
+// The daily Google Flow pack: per approved shot the owner copies the prompt, makes the clip in Flow
+// (from the prompt alone, or with the Umar/Kakek sheets made in Flow; with laptop pictures on, from the
+// downloaded start picture), then uploads the MP4 here.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brush, Check, Copy, Download, Pencil, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -14,6 +15,12 @@ import type { FilmEpisode, FilmPack, FilmPackShot, FilmShot } from "@/lib/film-t
 import { apiErrorMessage } from "@/lib/utils";
 
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
+
+const MODE_HINTS: Record<string, string> = {
+  "Text to Video": "Tempel prompt saja.",
+  "Ingredients to Video": "Tambahkan lembar tokoh Umar dan Kakek yang Anda buat di Flow, lalu tempel prompt.",
+  "Frames to Video": "Pakai gambar awal sebagai frame pertama, lalu tempel prompt.",
+};
 
 function ShotEditor({ shot, onDone }: { shot: FilmShot; onDone: () => void }) {
   const { toast } = useToast();
@@ -70,11 +77,13 @@ function ShotCard({
   pack,
   shot,
   today,
+  pictures,
   refresh,
 }: {
   pack: FilmPackShot;
   shot: FilmShot | undefined;
   today: boolean;
+  pictures: boolean;
   refresh: () => Promise<void>;
 }) {
   const { toast } = useToast();
@@ -141,45 +150,50 @@ function ShotCard({
           </Button>
         </div>
       ) : (
-        <div className="grid gap-3 md:grid-cols-[220px_1fr]">
-          <div className="space-y-1.5">
-            {pack.frame_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={mediaUrl(pack.frame_url)} alt={`Gambar awal adegan ${pack.number}`} className="w-full rounded-lg border border-white/8" />
-            ) : (
-              <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-white/12 p-2 text-center text-[10px] text-slate-500">
-                Gambar belum jadi — laptop sedang menggambar
-              </div>
-            )}
-            {pack.frame_url ? (
-              <a
-                href={mediaUrl(pack.frame_url)}
-                download={`adegan-${pack.number}.png`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1 text-teal-300 underline"
-              >
-                <Download className="size-3" /> Unduh gambar
-              </a>
-            ) : null}
-            {pack.sheet_urls.map((url, index) => (
-              <a
-                key={url}
-                href={mediaUrl(url)}
-                download
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1 text-teal-300 underline"
-              >
-                <Download className="size-3" /> Lembar tokoh {index + 1}
-              </a>
-            ))}
-          </div>
+        <div className={pictures ? "grid gap-3 md:grid-cols-[220px_1fr]" : "space-y-2"}>
+          {pictures ? (
+            <div className="space-y-1.5">
+              {pack.frame_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={mediaUrl(pack.frame_url)} alt={`Gambar awal adegan ${pack.number}`} className="w-full rounded-lg border border-white/8" />
+              ) : (
+                <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-white/12 p-2 text-center text-[10px] text-slate-500">
+                  {pack.frame_failed ? "Gambar gagal — tekan Gambar ulang" : "Gambar belum jadi — laptop sedang menggambar"}
+                </div>
+              )}
+              {pack.frame_url ? (
+                <a
+                  href={mediaUrl(pack.frame_url)}
+                  download={`adegan-${pack.number}.png`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 text-teal-300 underline"
+                >
+                  <Download className="size-3" /> Unduh gambar
+                </a>
+              ) : null}
+              {pack.sheet_urls.map((url, index) => (
+                <a
+                  key={url}
+                  href={mediaUrl(url)}
+                  download
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 text-teal-300 underline"
+                >
+                  <Download className="size-3" /> Lembar tokoh {index + 1}
+                </a>
+              ))}
+            </div>
+          ) : null}
           <div className="space-y-2">
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-black/30 p-2.5 font-mono text-[11px] leading-relaxed text-slate-200">
               {pack.flow_prompt}
             </pre>
-            <p className="text-[10px] text-slate-500">Mode Flow: {pack.mode}</p>
+            <p className="text-[10px] text-slate-500">
+              Mode Flow: <span className="text-slate-300">{pack.mode}</span>
+              {MODE_HINTS[pack.mode] ? ` · ${MODE_HINTS[pack.mode]}` : null}
+            </p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={copy}>
                 <Copy className="size-3.5" /> Salin prompt
@@ -198,9 +212,11 @@ function ShotCard({
                   if (file) upload.mutate(file);
                 }}
               />
-              <Button size="sm" variant="ghost" loading={redraw.isPending} onClick={() => redraw.mutate()}>
-                <Brush className="size-3.5" /> Gambar ulang
-              </Button>
+              {pictures ? (
+                <Button size="sm" variant="ghost" loading={redraw.isPending} onClick={() => redraw.mutate()}>
+                  <Brush className="size-3.5" /> Gambar ulang
+                </Button>
+              ) : null}
               <Button size="sm" variant="ghost" onClick={() => setEditing((value) => !value)}>
                 <Pencil className="size-3.5" /> Sunting
               </Button>
@@ -270,6 +286,7 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
       pack={shot}
       shot={detailShots.get(shot.id)}
       today={today}
+      pictures={data.pictures}
       refresh={refresh}
     />
   );
@@ -281,9 +298,11 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
           title={`Episode ${data.episode.number}: ${data.episode.title}`}
           description={`Klip ${data.progress.done}/${data.progress.total}`}
           action={
-            <Button size="sm" variant="outline" loading={pictures.isPending} onClick={() => pictures.mutate()}>
-              <Brush className="size-3.5" /> Gambar yang belum jadi
-            </Button>
+            data.pictures ? (
+              <Button size="sm" variant="outline" loading={pictures.isPending} onClick={() => pictures.mutate()}>
+                <Brush className="size-3.5" /> Gambar yang belum jadi
+              </Button>
+            ) : undefined
           }
         />
         <div className="p-5 pt-3">

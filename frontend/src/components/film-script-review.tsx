@@ -38,7 +38,7 @@ export function FilmScriptReview({ episode }: { episode: FilmEpisode }) {
   const approve = useMutation({
     mutationFn: () => post(`/films/episodes/${episode.id}/approve`),
     onSuccess: async () => {
-      toast({ title: "Naskah disetujui", description: "Gambar awal mulai dibuat di laptop.", tone: "success" });
+      toast({ title: "Naskah disetujui", description: "Prompt Flow siap di Paket Flow.", tone: "success" });
       await refresh();
     },
     onError: (error) => toast({ title: "Belum bisa disetujui", description: apiErrorMessage(error), tone: "error" }),

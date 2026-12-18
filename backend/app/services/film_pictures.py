@@ -10,6 +10,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import ValidationError
 from app.models.base import utcnow
 from app.models.content import ContentAsset
@@ -23,6 +24,12 @@ SHOT_PREFIX = "film-shot:"
 SIZE = (1344, 768)
 ACTIVE = ("waiting", "pending", "claimed")
 REPLACED = "Diganti gambar baru"
+OFF = "Gambar dari laptop dimatikan: buat klip di Flow langsung dari prompt."
+
+
+def _require_on() -> None:
+    if not settings.film_laptop_pictures:
+        raise ValidationError(OFF)
 
 
 class FilmPictures:
@@ -60,6 +67,7 @@ class FilmPictures:
 
     def queue_episode(self, episode: FilmEpisode) -> int:
         """Queue a sheet per on-screen character and a start picture per approved shot that lack one."""
+        _require_on()
         series = self.db.get(FilmSeries, episode.series_id)
         characters = self._characters(series.id)
         shots = [
@@ -106,6 +114,7 @@ class FilmPictures:
         self._add(uuid.uuid4(), episode, key, prompt)
 
     def redraw_shot(self, shot: FilmShot) -> None:
+        _require_on()
         episode = self.db.get(FilmEpisode, shot.episode_id)
         series = self.db.get(FilmSeries, episode.series_id)
         shot.frame_asset_id = None
@@ -113,6 +122,7 @@ class FilmPictures:
         self.db.commit()
 
     def redraw_character(self, character: FilmCharacter) -> None:
+        _require_on()
         series = self.db.get(FilmSeries, character.series_id)
         # a sheet belongs to the series: draw it under the latest episode's project
         episode = self.db.scalar(

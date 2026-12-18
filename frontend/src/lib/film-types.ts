@@ -74,6 +74,7 @@ export type FilmPackShot = {
   flow_prompt: string | null;
   frame_url: string | null;
   frame_pending: boolean;
+  frame_failed: boolean;
   sheet_urls: string[];
   clip_url: string | null;
   mode: string;
@@ -81,6 +82,8 @@ export type FilmPackShot = {
 
 export type FilmPack = {
   episode: { id: string; series_id: string; number: number; title: string; status: string };
+  /** Start pictures come from the laptop; off: clips are made in Flow from the prompt. */
+  pictures: boolean;
   progress: { done: number; total: number };
   today: string[];
   characters: { key: string; name: string; sheet_url: string | null }[];

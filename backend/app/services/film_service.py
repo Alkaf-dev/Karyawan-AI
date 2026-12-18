@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import NotFoundError, ValidationError
 from app.models.business import Business
 from app.models.base import utcnow
@@ -67,6 +68,13 @@ def iso(value: datetime | None) -> str | None:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.isoformat()
+
+
+def _flow_mode(pictures: bool, frame_cast: set[str]) -> str:
+    """How to make the clip in Flow: from the laptop picture, or from the prompt (plus the Umar/Kakek sheets)."""
+    if pictures:
+        return "Frames to Video"
+    return "Ingredients to Video" if frame_cast else "Text to Video"
 
 
 def _clock(seconds: int) -> str:
@@ -371,11 +379,15 @@ class FilmService:
     def _queue_pictures(self, episode: FilmEpisode) -> None:
         from app.services.film_pictures import FilmPictures
 
+        if not settings.film_laptop_pictures:
+            return
         FilmPictures(self.db).queue_episode(episode)
 
     def _redraw_shot(self, shot: FilmShot) -> None:
         from app.services.film_pictures import FilmPictures
 
+        if not settings.film_laptop_pictures:
+            return
         FilmPictures(self.db).redraw_shot(shot)
 
     def approve_episode(self, episode: FilmEpisode, user) -> FilmEpisode:
@@ -649,7 +661,9 @@ class FilmService:
         by_key = {c.key: c for c in characters}
         shots = self._shots(episode.id)
         today = {s.id for s in self.today_quota(episode.business_id)}
-        failed = self._failed_frames(episode, shots)
+        pictures = settings.film_laptop_pictures
+        failed = self._failed_frames(episode, shots) if pictures else set()
+        frame_cast = {c.key for c in characters if c.kind == "frame"}
         out = []
         for s in shots:
             approved = s.approval == "approved"
@@ -667,11 +681,11 @@ class FilmService:
                     "approval": s.approval,
                     "flow_prompt": build_flow_prompt(series, by_key, s) if approved else None,
                     "frame_url": self._asset_url(s.frame_asset_id),
-                    "frame_pending": approved and s.frame_asset_id is None and s.id not in failed,
-                    "frame_failed": approved and s.frame_asset_id is None and s.id in failed,
+                    "frame_pending": pictures and approved and s.frame_asset_id is None and s.id not in failed,
+                    "frame_failed": pictures and approved and s.frame_asset_id is None and s.id in failed,
                     "sheet_urls": sheets,
                     "clip_url": self._asset_url(s.clip_asset_id),
-                    "mode": "Frames to Video",
+                    "mode": _flow_mode(pictures, frame_cast & set(s.characters or [])),
                 }
             )
         return {
@@ -682,6 +696,7 @@ class FilmService:
                 "title": episode.title,
                 "status": episode.status,
             },
+            "pictures": pictures,
             "progress": {"done": sum(1 for s in shots if s.clip_asset_id), "total": len(shots)},
             "today": [str(s.id) for s in shots if s.id in today],
             "characters": [

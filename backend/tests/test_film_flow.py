@@ -290,8 +290,9 @@ def _clean_film_jobs(client):  # client: the app has made the tables
     wipe()
 
 
-def _approved_episode(client, owner_headers, business, monkeypatch):
+def _approved_episode(client, owner_headers, business, monkeypatch, pictures=True):
     monkeypatch.setattr(settings, "render_agent_token", AGENT_TOKEN)
+    monkeypatch.setattr(settings, "film_laptop_pictures", pictures)
     series, episode = _drafted(client, owner_headers, business, monkeypatch)
     queue.extend(_clean_run())
     assert _approve(client, owner_headers, episode["id"]).status_code == 200
@@ -603,3 +604,48 @@ def test_clip_upload_refuses_huge_content_length(client, owner_headers, business
         content=MP4,
     )
     assert r.status_code == 422
+
+
+# ------------------------------------------------------------- without laptop pictures (the default)
+
+
+def test_laptop_pictures_are_off_by_default():
+    from app.core.config import Settings
+
+    assert Settings().film_laptop_pictures is False
+
+
+def test_without_laptop_pictures_nothing_is_queued_and_flow_modes_follow_the_cast(
+    client, owner_headers, business, monkeypatch
+):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch, pictures=False)
+    db = SessionLocal()
+    try:
+        jobs = db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")).all()
+        assert jobs == []
+    finally:
+        db.close()
+    body = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers).json()
+    assert body["pictures"] is False
+    shots = body["shots"]
+    assert all(s["frame_pending"] is False and s["frame_failed"] is False for s in shots)
+    detail = {s["id"]: s for s in _episode(client, owner_headers, episode["id"])["shots"]}
+    for s in shots:
+        frame_cast = {"UMAR", "KAKEK"} & set(detail[s["id"]]["characters"])
+        assert s["mode"] == ("Ingredients to Video" if frame_cast else "Text to Video"), s["number"]
+    assert {s["mode"] for s in shots} == {"Ingredients to Video", "Text to Video"}
+    # asking the laptop to draw is refused while the pictures are off
+    queued = client.post(f"/api/v1/films/episodes/{episode['id']}/pictures", headers=owner_headers)
+    assert queued.status_code == 422 and "dimatikan" in queued.text
+    redraw = client.post(f"/api/v1/films/shots/{shots[0]['id']}/redraw", headers=owner_headers)
+    assert redraw.status_code == 422 and "dimatikan" in redraw.text
+    # editing the start picture text queues no redraw
+    edit = client.patch(
+        f"/api/v1/films/shots/{shots[10]['id']}", headers=owner_headers, json={"start_frame": "A quiet desert road at dusk"}
+    )
+    assert edit.status_code == 200, edit.text
+    db = SessionLocal()
+    try:
+        assert db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")).all() == []
+    finally:
+        db.close()

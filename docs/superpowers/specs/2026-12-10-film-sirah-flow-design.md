@@ -153,6 +153,8 @@ gentle, child-friendly.
 
 Narasi **tidak** masuk prompt Flow, karena ditambahkan saat penyusunan. Dialog tetap bahasa Indonesia.
 
+**Perubahan 2026-12-19 (keputusan pemilik):** gambar dari laptop dimatikan (setelan `film_laptop_pictures`, bawaan mati). Adegan dengan Umar/Kakek memakai *Ingredients to Video* dengan lembar tokoh yang dibuat pemilik di Flow sendiri; adegan lain *Text to Video* dari prompt saja. Teks di bawah berlaku hanya kalau setelan itu dinyalakan.
+
 **Mode Flow:** *Frames to Video* dengan gambar awal dari laptop sebagai frame pertama (mode utama).
 Lembar tokoh tetap disediakan untuk diunduh, kalau pemilik ingin memakai *Ingredients to Video*
 untuk adegan tertentu. Halaman Paket Flow menulis mode yang disarankan per adegan.

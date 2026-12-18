@@ -76,6 +76,10 @@ class Settings(BaseSettings):
 
     # Sirah film: Google Flow clips the owner may make per day, and the Telegram bot that reminds them.
     film_daily_clips: int = 5
+    # Draw start pictures and character sheets on the laptop (needs a 3D checkpoint there). Off: Flow
+    # makes each clip from the prompt alone (Text to Video), or with the Umar/Kakek sheets the owner made
+    # in Flow itself (Ingredients to Video).
+    film_laptop_pictures: bool = False
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
 
