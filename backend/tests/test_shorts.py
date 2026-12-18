@@ -145,6 +145,9 @@ def test_scene_portions_keep_clips_and_merge_slivers():
     merged = [(p, round(sec, 3), c) for p, sec, c in scene_portions(scenes, 5, 20.4)]
     assert merged == [(pic[0], 5, None), (pic[1], 10.4, clip)]  # the 0.4 s sliver joins the clip scene
     assert scene_portions(scenes, 12, 18) == [(pic[1], 6, None)]  # the clip plays only at its scene's end
+    # a scene that would only flash by at the start is skipped: the next picture opens the Short
+    assert scene_portions(scenes, 8, 18) == [(pic[1], 10, None)]
+    assert scene_portions(scenes, 8, 9.5) == [(pic[0], 1.5, None)]  # unless it is the only one
 
 
 def test_subtitles_show_the_hook_captions_and_the_full_video_call():
@@ -186,6 +189,19 @@ def test_shorts_are_cut_from_the_planners_moments(client, owner_headers, busines
         assert {"video", "short"} <= types
     finally:
         db.close()
+
+    # rendering the same moments again replaces each file and keeps the titles
+    db = SessionLocal()
+    try:
+        old_urls = {s["url"] for s in shorts}
+        assert ShortsService(db).rerender(db.get(ContentProject, project_id)) == 2
+    finally:
+        db.close()
+    again = client.get(f"/api/v1/content/projects/{project_id}/shorts", headers=owner_headers).json()
+    assert [s["title"] for s in again] == ["Pelabuhan Teramai di Asia", "Angin Musim"]
+    assert all(s["status"] == "ready" for s in again) and not old_urls & {s["url"] for s in again}
+    storage = get_storage()
+    assert not any(factory_module._local_path_from_url(storage, url).exists() for url in old_urls)
 
     # making them again replaces the set
     client.post(f"/api/v1/content/projects/{project_id}/shorts", headers=owner_headers, json={"count": 2})

@@ -180,9 +180,17 @@ def build_ass(hook: str, sentences: list[dict[str, Any]], length: float) -> str:
 
 
 def scene_portions(
-    scenes: list[dict[str, Any]], start: float, end: float, min_seconds: float = 1.0
+    scenes: list[dict[str, Any]],
+    start: float,
+    end: float,
+    min_seconds: float = 1.0,
+    opening_seconds: float = 3.0,
 ) -> list[tuple[Path, float, Path | None]]:
-    """The scenes under [start, end] as (picture, seconds, clip): a clip plays when its scene's end is in."""
+    """The scenes under [start, end] as (picture, seconds, clip): a clip plays when its scene's end is in.
+
+    A scene that would only flash by at the very start (under `opening_seconds`) is skipped: the next
+    picture opens the Short, so its first seconds carry no fade between scenes.
+    """
     portions: list[list[Any]] = []
     for scene in scenes:
         begin, finish = max(start, scene["start"]), min(end, scene["end"])
@@ -199,6 +207,9 @@ def scene_portions(
             merged[-1] = portion
         else:
             merged.append(portion)
+    if len(merged) > 1 and merged[0][1] < opening_seconds:
+        merged[1][1] += merged[0][1]
+        merged.pop(0)
     return [(p[0], p[1], p[2]) for p in merged]
 
 
@@ -439,18 +450,33 @@ class ShortsService:
         return "\n\n".join(parts)
 
     def _remove(self, assets: list[ContentAsset]) -> None:
-        storage = get_storage()
         for asset in assets:
             if asset.storage_url:
-                path = _local_path_from_url(storage, asset.storage_url)
-                for media_file in self.db.scalars(select(MediaFile).where(MediaFile.path == str(path))):
-                    self.db.delete(media_file)
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                self._drop_file(asset.storage_url)
             self.db.delete(asset)
         self.db.flush()
+
+    def _drop_file(self, url: str) -> None:
+        path = _local_path_from_url(get_storage(), url)
+        for media_file in self.db.scalars(select(MediaFile).where(MediaFile.path == str(path))):
+            self.db.delete(media_file)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def rerender(self, project: ContentProject) -> int:
+        """Render the same moments again (after a layout change), keeping titles and descriptions."""
+        rows = list(
+            self.db.scalars(
+                select(ContentAsset).where(ContentAsset.project_id == project.id, ContentAsset.asset_type == "short")
+            )
+        )
+        for asset in rows:
+            asset.status = "rendering"
+            self.db.add(asset)
+        self.db.commit()
+        return self.render_pending(project.id)
 
     # ----------------------------------------------------------- rendering
     def render_pending(self, project_id: uuid.UUID) -> int:
@@ -568,6 +594,8 @@ class ShortsService:
                 output,
                 timeout=900,
             )
+        if asset.storage_url:  # made again: the new file replaces the old one
+            self._drop_file(asset.storage_url)
         url, path = media.persist_render(output, subdir="shorts")
         asset.storage_url = url
         asset.status = "ready"
