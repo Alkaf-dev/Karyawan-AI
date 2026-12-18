@@ -1,0 +1,101 @@
+export type FilmPlanItem = {
+  id: string;
+  position: number;
+  title: string;
+  era: string;
+  summary: string;
+  key_events: string[];
+  source_book: string;
+  episode_id: string | null;
+};
+
+export type FilmPlan = {
+  series_id: string;
+  plan_status: string;
+  plan_error: string;
+  items: FilmPlanItem[];
+};
+
+export type FilmEpisodeSummary = {
+  id: string;
+  number: number;
+  title: string;
+  status: string;
+  shots_total: number;
+  clips_done: number;
+};
+
+export type FilmSeries = {
+  id: string;
+  title: string;
+  plan_status: string;
+  plan_error: string;
+  episodes?: FilmEpisodeSummary[];
+};
+
+export type FilmAction = { from: number; to: number; text: string };
+export type FilmDialogue = { speaker: string; tone: string; line: string };
+
+export type FilmShot = {
+  id: string;
+  number: number;
+  start_seconds: number;
+  part_title: string;
+  location: string;
+  characters: string[];
+  camera: string;
+  actions: FilmAction[];
+  dialogue: FilmDialogue | null;
+  narration: string;
+  source_ref: string;
+  approval: string;
+  owner_note: string;
+  flow_prompt: string | null;
+  clip_asset_id: string | null;
+};
+
+export type FilmEpisode = {
+  id: string;
+  series_id: string;
+  number: number;
+  title: string;
+  lesson: string;
+  status: string;
+  error: string;
+  shots: FilmShot[];
+};
+
+export type FilmPackShot = {
+  id: string;
+  number: number;
+  start: string;
+  end: string;
+  approval: string;
+  flow_prompt: string | null;
+  frame_url: string | null;
+  frame_pending: boolean;
+  sheet_urls: string[];
+  clip_url: string | null;
+  mode: string;
+};
+
+export type FilmPack = {
+  episode: { id: string; series_id: string; number: number; title: string; status: string };
+  progress: { done: number; total: number };
+  today: string[];
+  characters: { key: string; name: string; sheet_url: string | null }[];
+  shots: FilmPackShot[];
+};
+
+export type FilmToday = {
+  shots: {
+    id: string;
+    number: number;
+    episode_id: string;
+    episode_number: number;
+    episode_title: string;
+    clip_url: string | null;
+  }[];
+};
+
+export const MISSING_REF = "[PERLU RUJUKAN]";

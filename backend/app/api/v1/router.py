@@ -9,6 +9,7 @@ from app.api.v1 import (
     billing,
     businesses,
     content,
+    films,
     monetization,
     notifications,
     office,
@@ -41,4 +42,5 @@ api_router.include_router(notifications.router)
 api_router.include_router(office.router)
 api_router.include_router(render_agent.router)
 api_router.include_router(shorts.router)
+api_router.include_router(films.router)
 api_router.include_router(billing.router)

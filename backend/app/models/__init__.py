@@ -57,6 +57,16 @@ from app.models.content import (
     MediaFile,
 )
 from app.models.local_render import LocalRenderJob, RenderAgent
+from app.models.film import (
+    FilmCharacter,
+    FilmEpisode,
+    FilmPlanItem,
+    FilmQuota,
+    FilmSeries,
+    FilmShot,
+    TelegramLink,
+    TelegramState,
+)
 from app.models.social import (
     PublishingJob,
     PublishingLog,
@@ -118,6 +128,14 @@ from app.models.office import (
 )
 
 __all__ = [
+    "FilmCharacter",
+    "FilmEpisode",
+    "FilmPlanItem",
+    "FilmQuota",
+    "FilmSeries",
+    "FilmShot",
+    "TelegramLink",
+    "TelegramState",
     "LocalRenderJob",
     "RenderAgent",
     "Base",

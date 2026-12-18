@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # Scenes per story video animated by the local agent (about 11 minutes each on a laptop GPU).
     local_render_clips: int = 8
 
+    # Sirah film: Google Flow clips the owner may make per day, and the Telegram bot that reminds them.
+    film_daily_clips: int = 5
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+
     ffmpeg_binary: str = "ffmpeg"
     storage_backend: str = "local"
     storage_local_dir: str = "./data/media"

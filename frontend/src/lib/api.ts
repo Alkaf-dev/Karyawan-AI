@@ -101,13 +101,14 @@ async function parseError(response: Response): Promise<ApiError> {
   );
 }
 
-export async function api<T>(
+async function request<T>(
   path: string,
-  options: RequestInit & { retryOn401?: boolean } = {},
+  init: RequestInit,
+  defaultJson: boolean,
+  retryOn401: boolean,
 ): Promise<T> {
-  const { retryOn401 = true, ...init } = options;
   const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
+  if (defaultJson && !headers.has("Content-Type") && init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
   const access = tokenStore.access();
@@ -123,7 +124,7 @@ export async function api<T>(
   if (response.status === 401 && retryOn401) {
     const refreshed = await refreshTokens();
     if (refreshed) {
-      return api<T>(path, { ...init, retryOn401: false });
+      return request<T>(path, init, defaultJson, false);
     }
     redirectToLogin();
   }
@@ -136,6 +137,24 @@ export async function api<T>(
   const text = await response.text();
   if (!text) return undefined as T;
   return JSON.parse(text) as T;
+}
+
+export async function api<T>(
+  path: string,
+  options: RequestInit & { retryOn401?: boolean } = {},
+): Promise<T> {
+  const { retryOn401 = true, ...init } = options;
+  return request<T>(path, init, true, retryOn401);
+}
+
+/** POSTs a raw binary body (for example an MP4 clip) with the same auth and error handling as `api`. */
+export function postBinary<T>(path: string, body: Blob, contentType: string) {
+  return request<T>(
+    path,
+    { method: "POST", body, headers: { "Content-Type": contentType } },
+    false,
+    true,
+  );
 }
 
 export function get<T>(path: string) {

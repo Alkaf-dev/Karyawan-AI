@@ -152,6 +152,48 @@ def assemble_local_render(project_id: str, aspect_ratio: str = "16:9"):
         db.close()
 
 
+@celery_app.task(name="karyawan.write_film_plan")
+def write_film_plan(series_id: str):
+    import logging
+
+    from app.services.film_plan import FilmPlanWriter
+
+    db = SessionLocal()
+    try:
+        series = FilmPlanWriter(db).write(uuid.UUID(series_id))
+        return {"series_id": series_id, "plan_status": series.plan_status}
+    except Exception as exc:  # noqa: BLE001 - recorded on the series, never raised
+        logging.getLogger(__name__).exception("Film plan task failed")
+        from app.models.film import FilmSeries
+
+        db.rollback()
+        series = db.get(FilmSeries, uuid.UUID(series_id))
+        if series and series.plan_status == "drafting":
+            series.plan_status = "draft_failed"
+            series.plan_error = str(getattr(exc, "message", exc))[:1000]
+            db.commit()
+        return {"series_id": series_id, "error": str(exc)[:200]}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.write_film_script")
+def write_film_script(episode_id: str):
+    import logging
+
+    from app.services.film_script import FilmScriptWriter
+
+    db = SessionLocal()
+    try:
+        episode = FilmScriptWriter(db).write(uuid.UUID(episode_id))
+        return {"episode_id": episode_id, "status": episode.status}
+    except Exception as exc:  # noqa: BLE001 - the writer recorded draft_failed; never raise
+        logging.getLogger(__name__).exception("Film script task failed")
+        return {"episode_id": episode_id, "error": str(getattr(exc, "message", exc))[:200]}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="karyawan.render_shorts")
 def render_shorts(project_id: str):
     from app.services.shorts import ShortsService
@@ -172,3 +214,41 @@ def local_render_watchdog():
         return {"given_up": LocalRenderService(db).watchdog()}
     finally:
         db.close()
+
+
+def _run_film_task(name: str, body):
+    import logging
+
+    db = SessionLocal()
+    try:
+        return body(db)
+    except Exception:
+        logging.getLogger(__name__).exception("%s failed", name)
+        return None
+    finally:
+        db.close()
+
+
+@celery_app.task(name="karyawan.telegram_poll")
+def telegram_poll():
+    from app.services.telegram import TelegramService
+
+    def body(db):
+        service = TelegramService(db)
+        return {"handled": service.poll() if service.enabled() else 0}
+
+    return _run_film_task("telegram_poll", body)
+
+
+@celery_app.task(name="karyawan.film_morning_reminder")
+def film_morning_reminder():
+    from app.services.film_reminders import morning_reminder
+
+    return _run_film_task("film_morning_reminder", lambda db: {"sent": morning_reminder(db)})
+
+
+@celery_app.task(name="karyawan.film_afternoon_reminder")
+def film_afternoon_reminder():
+    from app.services.film_reminders import afternoon_reminder
+
+    return _run_film_task("film_afternoon_reminder", lambda db: {"sent": afternoon_reminder(db)})

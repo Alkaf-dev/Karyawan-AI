@@ -27,6 +27,8 @@ class LocalRenderJob(UUIDPrimaryKeyMixin, Base):
     )
     # "image" (an illustration) or "clip" (a few seconds of animation from that illustration)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    # "anime" (the story videos) or "film" (3D, for the Sirah film frames)
+    style: Mapped[str] = mapped_column(String(20), default="anime", server_default="anime")
     scene_key: Mapped[str] = mapped_column(String(160), nullable=False)
     prompt: Mapped[str] = mapped_column(Text, default="")
     width: Mapped[int] = mapped_column(Integer, nullable=False)
