@@ -26,6 +26,12 @@ CODE_ALPHABET = string.ascii_uppercase + string.digits
 CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=30)
 LINKED_REPLY = "Tersambung ✅ Pengingat Film Sirah akan dikirim ke sini."
+_GET_CODE = (
+    "Buka aplikasi Karyawan AI → Settings → Integrations, tekan \"Hubungkan Telegram\", "
+    "lalu kirim ke sini: /start KODE"
+)
+HELP_REPLY = "Untuk menyambungkan pengingat Film Sirah: " + _GET_CODE
+BAD_CODE_REPLY = "Kode itu tidak berlaku (salah atau sudah lewat 30 menit). Ambil kode baru: " + _GET_CODE
 
 
 def _aware(value: datetime) -> datetime:
@@ -95,33 +101,36 @@ class TelegramService:
             self.db.rollback()
             return 0
         handled = 0
-        replies: list[str] = []
+        replies: list[tuple[str, str]] = []
         for update in updates:
             state.update_offset = max(state.update_offset, int(update.get("update_id", 0)) + 1)
-            chat = self._handle(update.get("message") or {})
-            if chat:
-                handled += 1
-                replies.append(chat)
+            reply = self._handle(update.get("message") or {})
+            if reply:
+                handled += reply[1] == LINKED_REPLY
+                replies.append(reply)
         self.db.commit()
-        for chat in replies:  # reply only once the link is saved
-            self.send(chat, LINKED_REPLY)
+        for chat, text in replies:  # reply only once the link is saved
+            self.send(chat, text)
         return handled
 
-    def _handle(self, message: dict) -> str | None:
+    def _handle(self, message: dict) -> tuple[str, str] | None:
+        """(chat, reply) for a /start message; other messages get no reply."""
         text = (message.get("text") or "").strip()
         chat_id = (message.get("chat") or {}).get("id")
         parts = text.split()
-        if chat_id is None or len(parts) != 2 or parts[0].split("@")[0] != "/start":
+        if chat_id is None or not parts or parts[0].split("@")[0] != "/start":
             return None
+        if len(parts) != 2:
+            return str(chat_id), HELP_REPLY
         link = self.db.scalar(select(TelegramLink).where(TelegramLink.link_code == parts[1].upper()))
         if link is None or link.code_expires_at is None or _aware(link.code_expires_at) < utcnow():
-            return None
+            return str(chat_id), BAD_CODE_REPLY
         link.chat_id = str(chat_id)
         link.linked_at = utcnow()
         link.link_code = None
         link.code_expires_at = None
         self.db.flush()
-        return str(chat_id)
+        return str(chat_id), LINKED_REPLY
 
     def chat_ids_for_business(self, business_id: uuid.UUID) -> list[str]:
         owner_id = self.db.scalar(select(Business.owner_id).where(Business.id == business_id))

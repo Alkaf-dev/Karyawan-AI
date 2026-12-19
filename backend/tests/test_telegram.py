@@ -136,7 +136,28 @@ def test_expired_code_is_ignored(client, owner_headers, telegram):
         assert db.scalar(select(TelegramLink).where(TelegramLink.chat_id == "555")) is None
     finally:
         db.close()
-    assert telegram["sent"] == []
+    # the chat is told the code no longer works and where to get a new one
+    assert [m["chat_id"] for m in telegram["sent"]] == ["555"]
+    assert "tidak berlaku" in telegram["sent"][0]["text"] and "Integrations" in telegram["sent"][0]["text"]
+
+
+def test_bare_start_gets_instructions_and_other_text_is_ignored(client, owner_headers, telegram):
+    telegram["updates"].extend(
+        [
+            {"update_id": 120, "message": {"chat": {"id": 321}, "text": "/start"}},
+            {"update_id": 121, "message": {"chat": {"id": 321}, "text": "halo"}},
+        ]
+    )
+    db = SessionLocal()
+    try:
+        assert TelegramService(db).poll() == 0  # nothing linked
+        assert db.scalar(select(TelegramState)).update_offset >= 122
+        assert db.scalar(select(TelegramLink).where(TelegramLink.chat_id == "321")) is None
+    finally:
+        db.close()
+    assert [m["chat_id"] for m in telegram["sent"]] == ["321"]  # one reply, to /start only
+    text = telegram["sent"][0]["text"]
+    assert "Hubungkan Telegram" in text and "Integrations" in text and "/start KODE" in text
 
 
 def _mark_done(episode_id, numbers):
