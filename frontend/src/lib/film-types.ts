@@ -105,7 +105,7 @@ export type FilmPack = {
     number: number;
     title: string;
     status: string;
-    /** Stage 2: none | assembling | uploading | published | failed */
+    /** Stage 2: none | assembling | uploading | retrying | published | failed */
     video_status: string;
     video_error: string;
     youtube_video_id: string | null;

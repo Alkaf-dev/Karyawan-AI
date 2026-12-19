@@ -33,7 +33,7 @@ masuk, karyawan AI merakit video lengkap dengan suara narator dan mengunggahnya 
 
 ## Rancangan
 
-- Episode mendapat kolom: `video_status` (none | assembling | uploading | published | failed), `video_error`,
+- Episode mendapat kolom: `video_status` (none | assembling | uploading | retrying | published | failed; retrying = menunggu dicoba ulang otomatis, tombol coba lagi disembunyikan), `video_error`,
   `video_url`, `youtube_video_id`, `youtube_privacy`, `published_at`.
 - **Pemicu:** saat klip terakhir masuk (`upload_clip` → `clips_complete`) tugas diantrikan. Bila episode sudah punya
   `youtube_video_id`, tidak diunggah ulang otomatis; pemilik diberi kabar.

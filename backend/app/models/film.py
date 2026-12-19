@@ -86,7 +86,7 @@ class FilmEpisode(UUIDPrimaryKeyMixin, Base):
     status: Mapped[str] = mapped_column(String(30), default="drafting")
     error: Mapped[str] = mapped_column(String(1000), default="")
     draft_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Assembled video and YouTube upload: none | assembling | uploading | published | failed
+    # Assembled video and YouTube upload: none | assembling | uploading | retrying | published | failed
     video_status: Mapped[str] = mapped_column(String(20), default="none")
     video_error: Mapped[str] = mapped_column(String(1000), default="")
     video_url: Mapped[str] = mapped_column(String(500), default="")

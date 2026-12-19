@@ -256,6 +256,12 @@ function VideoStatus({
       return <p className="text-xs text-teal-200">Karyawan sedang merakit video dan suara narator…</p>;
     case "uploading":
       return <p className="text-xs text-teal-200">Sedang diunggah ke YouTube…</p>;
+    case "retrying":
+      return (
+        <p className="text-xs text-amber-300">
+          Gagal sementara ({episode.video_error}). Karyawan akan mencoba lagi otomatis dalam 10 menit.
+        </p>
+      );
     case "published":
       return episode.youtube_video_id ? (
         <p className="text-xs text-emerald-300">
@@ -295,7 +301,7 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
     queryFn: () => get<FilmPack>(`/films/episodes/${episodeId}/pack`),
     refetchInterval: (query) => {
       const data = query.state.data;
-      const working = data && ["assembling", "uploading"].includes(data.episode.video_status);
+      const working = data && ["assembling", "uploading", "retrying"].includes(data.episode.video_status);
       return working || data?.shots.some((shot) => shot.frame_pending) ? 10000 : false;
     },
   });

@@ -106,13 +106,15 @@ class FilmPublisher:
         except Exception as exc:  # noqa: BLE001 - recorded on the episode, re-raised when worth a retry
             self.db.rollback()
             message = str(getattr(exc, "message", exc))[:1000]
+            retry = isinstance(exc, ExternalServiceError) and not final_attempt
             episode = self.db.get(FilmEpisode, episode_id)
-            episode.video_status = "failed"
+            # "retrying": the worker tries again by itself, so the owner's retry button stays hidden.
+            episode.video_status = "retrying" if retry else "failed"
             episode.video_error = message
             self.db.commit()
             if self._step:
                 self._event(self._step, "failed", video_title(episode), error=message)
-            if isinstance(exc, ExternalServiceError) and not final_attempt:
+            if retry:
                 raise
             self._notify(episode, f"⚠️ {video_title(episode)} gagal dirakit/diunggah: {message[:300]}")
         return episode

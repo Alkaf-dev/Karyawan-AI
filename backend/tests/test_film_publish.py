@@ -177,7 +177,9 @@ def test_network_error_is_reraised_for_retry_then_recorded(
     try:
         with pytest.raises(ExternalServiceError):
             _run(episode_id, final_attempt=False)
-        assert _row(episode_id).video_status == "failed" and notices == []
+        assert _row(episode_id).video_status == "retrying" and notices == []
+        assert client.post(f"/api/v1/films/episodes/{episode_id}/publish", headers=owner_headers).status_code in (
+            400, 409, 422)
         _run(episode_id)  # final attempt: recorded, not raised; the assembled video is reused
     finally:
         _disconnect_youtube(business["id"])
