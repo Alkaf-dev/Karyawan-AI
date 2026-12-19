@@ -117,7 +117,15 @@ export type FilmPack = {
   pictures: boolean;
   progress: { done: number; total: number };
   today: string[];
-  characters: { key: string; name: string; sheet_url: string | null }[];
+  characters: {
+    id: string;
+    key: string;
+    name: string;
+    kind: string;
+    sheet_url: string | null;
+    /** Copy into Flow's image tool to make this character's picture once. */
+    sheet_prompt: string;
+  }[];
   shots: FilmPackShot[];
 };
 

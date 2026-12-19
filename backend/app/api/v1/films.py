@@ -426,6 +426,26 @@ async def upload_clip(shot_id: uuid.UUID, request: Request, user: CurrentUser, d
     return {**_shot_response(service, shot), "clip_url": service._asset_url(shot.clip_asset_id)}
 
 
+@router.post("/films/characters/{character_id}/sheet")
+async def upload_sheet(character_id: uuid.UUID, request: Request, user: CurrentUser, db: DB):
+    from app.services.film_service import MAX_SHEET_BYTES
+
+    character = db.get(FilmCharacter, character_id)
+    if not character:
+        raise NotFoundError("Film character not found.")
+    series = db.get(FilmSeries, character.series_id)
+    require_business_access(db, user, series.business_id, minimum_role="manager")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_SHEET_BYTES:
+        raise ValidationError("Gambar terlalu besar (maksimal 15 MB).")
+    data = await request.body()
+    if not data:
+        raise ValidationError("Kirim berkas gambar sebagai isi permintaan.")
+    service = FilmService(db)
+    character = service.upload_sheet(character, data)
+    return {**_character(character), "sheet_url": service._asset_url(character.sheet_asset_id)}
+
+
 @router.get("/films/today")
 def films_today(business_id: uuid.UUID, user: CurrentUser, db: DB):
     require_business_access(db, user, business_id, minimum_role="viewer")

@@ -649,3 +649,23 @@ def test_without_laptop_pictures_nothing_is_queued_and_flow_modes_follow_the_cas
         assert db.scalars(select(LocalRenderJob).where(LocalRenderJob.style == "film3d")).all() == []
     finally:
         db.close()
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def test_owner_uploads_a_character_picture_made_in_flow(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch, pictures=False)
+    pack = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers).json()
+    umar = next(c for c in pack["characters"] if c["key"] == "UMAR")
+    assert umar["kind"] == "frame" and umar["sheet_url"] is None and "faceless" in umar["sheet_prompt"].lower()
+
+    bad = client.post(f"/api/v1/films/characters/{umar['id']}/sheet", headers=owner_headers, content=b"not an image")
+    assert bad.status_code == 422
+    ok = client.post(f"/api/v1/films/characters/{umar['id']}/sheet", headers=owner_headers, content=PNG)
+    assert ok.status_code == 200 and ok.json()["sheet_url"]
+
+    pack = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers).json()
+    assert next(c for c in pack["characters"] if c["key"] == "UMAR")["sheet_url"] == ok.json()["sheet_url"]
+    with_umar = [s for s in pack["shots"] if s["mode"] == "Ingredients to Video"]
+    assert with_umar and all(ok.json()["sheet_url"] in s["sheet_urls"] for s in with_umar if s["sheet_urls"])

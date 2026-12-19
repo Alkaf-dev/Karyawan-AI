@@ -4,7 +4,7 @@
 // (from the prompt alone, or with the Umar/Kakek sheets made in Flow; with laptop pictures on, from the
 // downloaded start picture), then uploads the MP4 here.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brush, Check, Copy, Download, Pencil, RefreshCw, Upload } from "lucide-react";
+import { Brush, Check, Copy, Download, Pencil, RefreshCw, Upload, UserRound } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useToast } from "@/components/providers";
@@ -15,10 +15,11 @@ import type { FilmEpisode, FilmPack, FilmPackShot, FilmShot } from "@/lib/film-t
 import { apiErrorMessage } from "@/lib/utils";
 
 const MAX_CLIP_BYTES = 80 * 1024 * 1024;
+const MAX_SHEET_BYTES = 15 * 1024 * 1024;
 
 const MODE_HINTS: Record<string, string> = {
   "Text to Video": "Tempel prompt saja.",
-  "Ingredients to Video": "Tambahkan lembar tokoh Umar dan Kakek yang Anda buat di Flow, lalu tempel prompt.",
+  "Ingredients to Video": "Tambahkan gambar tokoh (lihat kartu Tokoh di atas) sebagai bahan, lalu tempel prompt.",
   "Frames to Video": "Pakai gambar awal sebagai frame pertama, lalu tempel prompt.",
 };
 
@@ -194,6 +195,26 @@ function ShotCard({
               Mode Flow: <span className="text-slate-300">{pack.mode}</span>
               {MODE_HINTS[pack.mode] ? ` · ${MODE_HINTS[pack.mode]}` : null}
             </p>
+            {!pictures && pack.mode === "Ingredients to Video" ? (
+              pack.sheet_urls.length ? (
+                <div className="flex flex-wrap gap-3">
+                  {pack.sheet_urls.map((url, index) => (
+                    <a
+                      key={url}
+                      href={mediaUrl(url)}
+                      download
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 text-[11px] text-teal-300 underline"
+                    >
+                      <Download className="size-3" /> Gambar tokoh {index + 1}
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] text-amber-300">Gambar tokoh belum ada: buat dulu di kartu Tokoh di atas.</p>
+              )
+            ) : null}
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={copy}>
                 <Copy className="size-3.5" /> Salin prompt
@@ -238,6 +259,84 @@ function ShotCard({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+type PackCharacter = FilmPack["characters"][number];
+
+function CharacterCard({ character, refresh }: { character: PackCharacter; refresh: () => Promise<void> }) {
+  const { toast } = useToast();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      if (file.size > MAX_SHEET_BYTES) throw new Error("Gambar terlalu besar (maksimal 15 MB).");
+      return postBinary(`/films/characters/${character.id}/sheet`, file, file.type || "image/png");
+    },
+    onSuccess: async () => {
+      toast({ title: `Gambar ${character.name} tersimpan`, tone: "success" });
+      await refresh();
+    },
+    onError: (error) => toast({ title: "Unggah gambar gagal", description: apiErrorMessage(error), tone: "error" }),
+  });
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(character.sheet_prompt);
+      toast({ title: "Prompt gambar disalin", tone: "success" });
+    } catch {
+      toast({ title: "Tidak bisa menyalin", description: "Salin manual dari kotak prompt.", tone: "error" });
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border border-white/8 p-3 text-xs text-slate-300">
+      <div className="flex items-center gap-2">
+        <UserRound className="size-3.5 text-teal-300" />
+        <span className="font-mono text-sm text-teal-200">{character.name}</span>
+        {character.sheet_url ? <Badge tone="success">Gambar ada</Badge> : <Badge tone="warning">Belum ada gambar</Badge>}
+      </div>
+      {character.sheet_url ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={mediaUrl(character.sheet_url)} alt={`Gambar tokoh ${character.name}`} className="w-full max-w-xs rounded-lg border border-white/8" />
+          <a
+            href={mediaUrl(character.sheet_url)}
+            download
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1 text-teal-300 underline"
+          >
+            <Download className="size-3" /> Unduh gambar {character.name}
+          </a>
+        </>
+      ) : (
+        <p className="text-[11px] text-slate-400">
+          Buat sekali di Flow (pembuatan gambar) dengan prompt ini, lalu unggah hasilnya di sini.
+        </p>
+      )}
+      <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-white/8 bg-black/30 p-2.5 font-mono text-[11px] leading-relaxed text-slate-200">
+        {character.sheet_prompt}
+      </pre>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={copy}>
+          <Copy className="size-3.5" /> Salin prompt gambar
+        </Button>
+        <Button size="sm" loading={upload.isPending} onClick={() => fileInput.current?.click()}>
+          <Upload className="size-3.5" /> {character.sheet_url ? "Ganti gambar" : "Unggah gambar tokoh"}
+        </Button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) upload.mutate(file);
+          }}
+        />
+      </div>
+      {upload.isError ? <p className="text-[11px] text-rose-300">{apiErrorMessage(upload.error)}</p> : null}
     </div>
   );
 }
@@ -339,6 +438,7 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
   if (pack.isPending) return <p className="py-10 text-center text-xs text-slate-500">Memuat paket Flow…</p>;
   if (!data) return <p className="py-10 text-center text-xs text-rose-300">{apiErrorMessage(pack.error)}</p>;
 
+  const frameCast = data.characters.filter((character) => character.kind === "frame");
   const todayIds = new Set(data.today);
   const todayShots = data.shots.filter((shot) => todayIds.has(shot.id));
   const otherShots = data.shots.filter((shot) => !todayIds.has(shot.id));
@@ -374,6 +474,19 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
           <VideoStatus episode={data.episode} retrying={publish.isPending} onRetry={() => publish.mutate()} />
         </div>
       </Card>
+      {frameCast.length ? (
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold text-white">Tokoh</h2>
+          <p className="text-[11px] text-slate-400">
+            Pakai gambar yang sama di setiap adegan Ingredients to Video, supaya Umar dan Kakek selalu terlihat sama.
+          </p>
+          <div className="grid gap-2 md:grid-cols-2">
+            {frameCast.map((character) => (
+              <CharacterCard key={character.id} character={character} refresh={refresh} />
+            ))}
+          </div>
+        </section>
+      ) : null}
       {todayShots.length ? (
         <section className="space-y-2">
           <h2 className="text-xs font-semibold text-white">Jatah hari ini</h2>

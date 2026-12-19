@@ -38,6 +38,8 @@ _KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,39}$")
 
 
 MAX_CLIP_BYTES = 80 * 1024 * 1024
+MAX_SHEET_BYTES = 15 * 1024 * 1024
+SHEET_TYPES = {b"\x89PNG": ("image/png", "png"), b"\xff\xd8\xff": ("image/jpeg", "jpg"), b"RIFF": ("image/webp", "webp")}
 MIN_CLIP_SECONDS = 6.0
 MAX_CLIP_SECONDS = 10.0
 
@@ -670,7 +672,7 @@ class FilmService:
         return {wanted[key] for key, status in latest.items() if status == "failed"}
 
     def flow_pack(self, episode: FilmEpisode) -> dict:
-        from app.services.film_rules import build_flow_prompt
+        from app.services.film_rules import build_flow_prompt, sheet_prompt
 
         series = self.get_series(episode.series_id)
         characters = self.characters(series.id)
@@ -720,7 +722,10 @@ class FilmService:
             "progress": {"done": sum(1 for s in shots if s.clip_asset_id), "total": len(shots)},
             "today": [str(s.id) for s in shots if s.id in today],
             "characters": [
-                {"id": str(c.id), "key": c.key, "name": c.name, "sheet_url": self._asset_url(c.sheet_asset_id)}
+                {
+                    "id": str(c.id), "key": c.key, "name": c.name, "kind": c.kind,
+                    "sheet_url": self._asset_url(c.sheet_asset_id), "sheet_prompt": sheet_prompt(series, c),
+                }
                 for c in characters
             ],
             "shots": out,
@@ -787,6 +792,49 @@ class FilmService:
             self.queue_publish(episode)
             self._write_next_after(episode)
         return shot
+
+    def upload_sheet(self, character: FilmCharacter, data: bytes) -> FilmCharacter:
+        """The owner's character picture (made in Flow), reused as an Ingredients reference in every shot."""
+        from app.models.content import ContentAsset, MediaFile
+        from app.services.storage import get_storage
+
+        if len(data) > MAX_SHEET_BYTES:
+            raise ValidationError("Gambar terlalu besar (maksimal 15 MB).")
+        kind = next((v for magic, v in SHEET_TYPES.items() if data.startswith(magic)), None)
+        if kind is None or (kind[1] == "webp" and data[8:12] != b"WEBP"):
+            raise ValidationError("Berkas harus gambar PNG, JPG, atau WebP.")
+        mime, ext = kind
+        episode = self.db.scalar(
+            select(FilmEpisode).where(FilmEpisode.series_id == character.series_id)
+            .order_by(FilmEpisode.number.desc()).limit(1)
+        )
+        if not episode:
+            raise ValidationError("Belum ada episode untuk menyimpan gambar tokoh.")
+        storage = get_storage()
+        url, path = storage.save_bytes(data, f"film-tokoh-{character.key.lower()}.{ext}", subdir="sheets")
+        try:
+            asset = ContentAsset(
+                project_id=episode.project_id, business_id=episode.business_id, asset_type="image",
+                name=f"Tokoh {character.name} (Google Flow)"[:300], storage_url=url, mime_type=mime,
+                meta={"film_character_id": str(character.id), "source": "google_flow", "ai_generated": True},
+            )
+            self.db.add(asset)
+            self.db.add(
+                MediaFile(
+                    business_id=episode.business_id, project_id=episode.project_id, filename=path.name,
+                    path=str(path), mime_type=mime, size_bytes=len(data), checksum=storage.checksum(data),
+                    source="generated", license_note="Made by the owner in Google Flow.",
+                )
+            )
+            self.db.flush()
+            character.sheet_asset_id = asset.id
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            path.unlink(missing_ok=True)
+            raise
+        self.db.refresh(character)
+        return character
 
     # ------------------------------------------------------------ publish (stage 2)
 
