@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     # makes each clip from the prompt alone (Text to Video), or with the Umar/Kakek sheets the owner made
     # in Flow itself (Ingredients to Video).
     film_laptop_pictures: bool = False
+    # Narrator of the assembled episode video (OpenAI TTS voice and style).
+    film_narrator_voice: str = "onyx"
+    film_narrator_instructions: str = (
+        "Bacakan dalam bahasa Indonesia yang baku dan hangat, seperti kakek yang bercerita kepada cucunya: "
+        "tenang, jelas, tempo sedang, ramah untuk anak-anak."
+    )
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
 

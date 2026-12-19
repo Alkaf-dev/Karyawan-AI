@@ -231,6 +231,7 @@ class MediaService:
         business_id: uuid.UUID,
         voice: str | None = None,
         filename_prefix: str = "narration",
+        instructions: str | None = None,
     ) -> tuple[str, Path]:
         provider = settings.tts_provider.lower()
         if provider != "openai":
@@ -260,8 +261,9 @@ class MediaService:
         budget.check_can_spend(business_id, estimated)
 
         payload_base = {"model": settings.tts_model, "voice": voice or settings.tts_voice}
-        if settings.tts_instructions.strip() and "gpt-4o" in settings.tts_model:
-            payload_base["instructions"] = settings.tts_instructions.strip()
+        style = (instructions if instructions is not None else settings.tts_instructions).strip()
+        if style and "gpt-4o" in settings.tts_model:
+            payload_base["instructions"] = style
         parts: list[bytes] = []
         try:
             with httpx.Client(timeout=240) as client:

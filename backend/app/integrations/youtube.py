@@ -200,6 +200,7 @@ class YouTubeAdapter(OAuthPlatform):
         category_id: str = "22",
         language: str | None = None,
         contains_synthetic_media: bool = True,
+        made_for_kids: bool = False,
     ) -> dict:
         if not file_path.exists():
             raise ExternalServiceError("Video file missing for upload")
@@ -213,7 +214,7 @@ class YouTubeAdapter(OAuthPlatform):
             # YouTube requires disclosure of realistic altered or synthetic (AI) media.
             "status": {
                 "privacyStatus": privacy_status,
-                "selfDeclaredMadeForKids": False,
+                "selfDeclaredMadeForKids": made_for_kids,
                 "containsSyntheticMedia": contains_synthetic_media,
             },
         }
