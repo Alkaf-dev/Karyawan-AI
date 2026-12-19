@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.models.business import Business
 from app.models.base import utcnow
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmQuota, FilmSeries, FilmShot
@@ -520,6 +520,9 @@ class FilmService:
             shot.clip_asset_id = None
             if episode.status == "clips_complete":
                 episode.status = "approved"
+            if not episode.youtube_video_id:  # the assembled video is stale; it is made again later
+                episode.video_url = ""
+                episode.video_status = "none"
         self.db.commit()
         self.db.refresh(shot)
         if frame_changed and was_approved:
@@ -695,6 +698,10 @@ class FilmService:
                 "number": episode.number,
                 "title": episode.title,
                 "status": episode.status,
+                "video_status": episode.video_status,
+                "video_error": episode.video_error,
+                "youtube_video_id": episode.youtube_video_id or None,
+                "youtube_privacy": episode.youtube_privacy,
             },
             "pictures": pictures,
             "progress": {"done": sum(1 for s in shots if s.clip_asset_id), "total": len(shots)},
@@ -760,8 +767,54 @@ class FilmService:
             raise
         self.db.refresh(shot)
         if complete:
-            self._notify_owner(episode.business_id, f"✅ Semua {total} klip {episode.title} sudah masuk.")
+            self._notify_owner(
+                episode.business_id,
+                f"✅ Semua {total} klip {episode.title} sudah masuk. Karyawan mulai merakit dan mengunggah videonya.",
+            )
+            self.queue_publish(episode)
         return shot
+
+    # ------------------------------------------------------------ publish (stage 2)
+
+    def queue_publish(self, episode: FilmEpisode) -> None:
+        """Assemble and upload on the worker; inline when there is no queue. Failures land on the episode."""
+        from app.core.config import settings
+
+        if episode.youtube_video_id:
+            self._notify_owner(episode.business_id, f"ℹ️ {episode.title} sudah pernah diunggah, tidak diunggah ulang.")
+            return
+        episode.video_status = "assembling"
+        episode.video_error = ""
+        self.db.commit()
+        if settings.celery_task_always_eager:
+            self._publish_inline(episode.id)
+            return
+        from app.workers.tasks import publish_film_episode
+
+        try:
+            publish_film_episode.delay(str(episode.id))
+        except Exception:
+            log.exception("Could not queue the film publish; running inline")
+            self._publish_inline(episode.id)
+
+    def _publish_inline(self, episode_id: uuid.UUID) -> None:
+        from app.services.film_publish import FilmPublisher
+
+        try:
+            FilmPublisher(self.db).run(episode_id)
+        except Exception:  # noqa: BLE001 - already recorded on the episode
+            log.exception("Film publish failed")
+
+    def retry_publish(self, episode: FilmEpisode) -> FilmEpisode:
+        if episode.status != "clips_complete":
+            raise ValidationError("Klip episode ini belum lengkap.")
+        if episode.youtube_video_id:
+            raise ValidationError("Episode ini sudah diunggah ke YouTube.")
+        if episode.video_status not in {"none", "failed"}:
+            raise ConflictError("Video episode ini sedang dirakit atau diunggah.")
+        self.queue_publish(episode)
+        self.db.refresh(episode)
+        return episode
 
     def _notify_owner(self, business_id: uuid.UUID, text: str) -> None:
         from app.services.film_reminders import notify_owner

@@ -196,3 +196,38 @@ def test_description_lists_refs(client, owner_headers, business, monkeypatch):
     assert "Pelajaran: Hanya Allah yang pantas disembah." in text
     assert "Rujukan:\n- QS 6:74-75\n- Shahih Al-Bukhari no. 3653" in text
     assert film_publish.AI_NOTE in text
+
+
+def test_last_clip_queues_publish(client, owner_headers, business, monkeypatch, youtube, notices):
+    from tests.test_film_flow import MP4, _approved_episode, _episode as _get_episode, _probe, _upload
+
+    _series, episode = _approved_episode(client, owner_headers, business, monkeypatch, pictures=False)
+    _probe(monkeypatch, 8.0)
+    shots = _get_episode(client, owner_headers, episode["id"])["shots"]
+    _connect_youtube(business["id"])
+    try:
+        for shot in shots[:-1]:
+            assert _upload(client, owner_headers, shot["id"], MP4).status_code == 200
+        assert youtube == []
+        assert _upload(client, owner_headers, shots[-1]["id"], MP4).status_code == 200
+    finally:
+        _disconnect_youtube(business["id"])
+    assert len(youtube) == 1 and len(FakeAdapter.calls) == 1
+    pack = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers).json()
+    assert pack["episode"]["video_status"] == "published" and pack["episode"]["youtube_video_id"] == "abc123"
+
+
+def test_retry_endpoint_only_when_failed(client, owner_headers, business, monkeypatch, youtube, notices):
+    episode_id = _episode(client, owner_headers, business, monkeypatch)
+    url = f"/api/v1/films/episodes/{episode_id}/publish"
+    _run(episode_id)  # no YouTube account yet: failed
+    assert _row(episode_id).video_status == "failed"
+    _connect_youtube(business["id"])
+    try:
+        response = client.post(url, headers=owner_headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["video_status"] == "published"
+        again = client.post(url, headers=owner_headers)
+        assert again.status_code in (400, 409, 422)
+    finally:
+        _disconnect_youtube(business["id"])

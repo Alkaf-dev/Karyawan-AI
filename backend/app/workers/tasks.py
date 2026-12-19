@@ -194,6 +194,32 @@ def write_film_script(episode_id: str):
         db.close()
 
 
+PUBLISH_RETRIES = 2
+PUBLISH_RETRY_SECONDS = 600
+
+
+@celery_app.task(name="karyawan.publish_film_episode", bind=True, max_retries=PUBLISH_RETRIES)
+def publish_film_episode(self, episode_id: str):
+    """Stage 2: assemble the episode video and upload it to YouTube; network/quota errors retry later."""
+    import logging
+
+    from app.core.errors import ExternalServiceError
+    from app.services.film_publish import FilmPublisher
+
+    db = SessionLocal()
+    try:
+        final = self.request.retries >= PUBLISH_RETRIES
+        episode = FilmPublisher(db).run(uuid.UUID(episode_id), final_attempt=final)
+        return {"episode_id": episode_id, "video_status": episode.video_status}
+    except ExternalServiceError as exc:
+        raise self.retry(exc=exc, countdown=PUBLISH_RETRY_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - recorded on the episode; never raise
+        logging.getLogger(__name__).exception("Film publish task failed")
+        return {"episode_id": episode_id, "error": str(getattr(exc, "message", exc))[:200]}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="karyawan.render_shorts")
 def render_shorts(project_id: str):
     from app.services.shorts import ShortsService

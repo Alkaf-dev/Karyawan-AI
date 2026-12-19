@@ -231,6 +231,11 @@ def _episode_head(e: FilmEpisode) -> dict:
         "error": e.error,
         "draft_started_at": iso(e.draft_started_at),
         "plan_item_id": str(e.plan_item_id) if e.plan_item_id else None,
+        "video_status": e.video_status,
+        "video_error": e.video_error,
+        "youtube_video_id": e.youtube_video_id or None,
+        "youtube_privacy": e.youtube_privacy,
+        "published_at": iso(e.published_at),
     }
 
 
@@ -272,6 +277,12 @@ def next_episode(series_id: uuid.UUID, user: CurrentUser, db: DB):
     if episode is None:
         raise ValidationError("Semua episode di daftar sudah dibuat.")
     return _episode_head(episode)
+
+
+@router.post("/films/episodes/{episode_id}/publish")
+def publish_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
+    service, episode = _episode_for(db, user, episode_id, "manager")
+    return _episode_head(service.retry_publish(episode))
 
 
 @router.post("/films/episodes/{episode_id}/regenerate")
