@@ -280,3 +280,24 @@ def test_notify_owner_without_owner_still_creates_notification():
     finally:
         db.close()
     assert [(r.message, r.user_id) for r in rows] == [("tanpa pemilik", None)]
+
+
+def test_a_linked_chat_is_told_it_is_already_linked(client, owner_headers, telegram):
+    # Telegram's Start button sends "/start CODE" but shows only "/start"; typing the code again must not
+    # say the code is wrong.
+    code = client.post("/api/v1/films/telegram/link", headers=owner_headers).json()["code"]
+    telegram["updates"].extend(
+        [
+            {"update_id": 200, "message": {"chat": {"id": 888}, "text": f"/start {code}"}},
+            {"update_id": 201, "message": {"chat": {"id": 888}, "text": f"/start {code}"}},
+            {"update_id": 202, "message": {"chat": {"id": 888}, "text": "/start"}},
+        ]
+    )
+    db = SessionLocal()
+    try:
+        assert TelegramService(db).poll() == 1
+    finally:
+        db.close()
+    texts = [m["text"] for m in telegram["sent"]]
+    assert texts[0].startswith("Tersambung")
+    assert len(texts) == 3 and all(t.startswith("Sudah tersambung") for t in texts[1:])

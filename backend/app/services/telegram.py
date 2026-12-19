@@ -31,6 +31,7 @@ _GET_CODE = (
     "lalu kirim ke sini: /start KODE"
 )
 HELP_REPLY = "Untuk menyambungkan pengingat Film Sirah: " + _GET_CODE
+ALREADY_REPLY = "Sudah tersambung ✅ Pengingat Film Sirah akan dikirim ke sini."
 BAD_CODE_REPLY = "Kode itu tidak berlaku (salah atau sudah lewat 30 menit). Ambil kode baru: " + _GET_CODE
 
 
@@ -120,11 +121,14 @@ class TelegramService:
         parts = text.split()
         if chat_id is None or not parts or parts[0].split("@")[0] != "/start":
             return None
-        if len(parts) != 2:
-            return str(chat_id), HELP_REPLY
-        link = self.db.scalar(select(TelegramLink).where(TelegramLink.link_code == parts[1].upper()))
+        link = None
+        if len(parts) == 2:
+            link = self.db.scalar(select(TelegramLink).where(TelegramLink.link_code == parts[1].upper()))
         if link is None or link.code_expires_at is None or _aware(link.code_expires_at) < utcnow():
-            return str(chat_id), BAD_CODE_REPLY
+            linked = self.db.scalar(select(TelegramLink.id).where(TelegramLink.chat_id == str(chat_id)).limit(1))
+            if linked:
+                return str(chat_id), ALREADY_REPLY
+            return str(chat_id), HELP_REPLY if len(parts) != 2 else BAD_CODE_REPLY
         link.chat_id = str(chat_id)
         link.linked_at = utcnow()
         link.link_code = None
