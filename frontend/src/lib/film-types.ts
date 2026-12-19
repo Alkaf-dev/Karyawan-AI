@@ -54,6 +54,22 @@ export type FilmShot = {
   clip_asset_id: string | null;
 };
 
+/** A verified hadith or Qur'an text the script may cite (R1, R2, ...). */
+export type FilmRef = {
+  key: string;
+  collection: string;
+  collection_name: string;
+  number: string;
+  label: string;
+  book: string;
+  grade: string;
+  event: string;
+  summary: string;
+  arabic: string;
+  indonesian: string;
+  search_text: string;
+};
+
 export type FilmEpisode = {
   id: string;
   series_id: string;
@@ -62,6 +78,8 @@ export type FilmEpisode = {
   lesson: string;
   status: string;
   error: string;
+  /** null: written before the hadith library was used. */
+  refs: FilmRef[] | null;
   shots: FilmShot[];
 };
 

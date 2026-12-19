@@ -64,6 +64,7 @@ from app.models.film import (
     FilmQuota,
     FilmSeries,
     FilmShot,
+    HadithText,
     TelegramLink,
     TelegramState,
 )

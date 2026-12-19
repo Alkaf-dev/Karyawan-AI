@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
+import { FilmRefs } from "@/components/film-refs";
 import { useToast } from "@/components/providers";
 import { Badge, Button, Card, CardHeader, Textarea } from "@/components/ui";
 import { post } from "@/lib/api";
@@ -75,6 +76,7 @@ export function FilmScriptReview({ episode }: { episode: FilmEpisode }) {
       />
       <div className="space-y-4 p-5">
         <p className="text-xs text-amber-200">Cek dulu ke ustadz sebelum menyetujui.</p>
+        <FilmRefs refs={episode.refs ?? null} />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead>

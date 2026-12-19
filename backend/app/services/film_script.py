@@ -14,7 +14,10 @@ from app.core.errors import NotFoundError, ValidationError
 from app.models.base import utcnow
 from app.models.business import Business
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
+from app.services import hadith_library
 from app.services.film_llm import UnreadableReplyError, free_json_call
+from app.services.film_references import SYSTEM as RESEARCH_SYSTEM
+from app.services.film_references import find_refs, refs_block, source_problem
 from app.services.film_rules import (
     AUTHENTIC_REPORTS,
     FORBIDDEN_ON_SCREEN,
@@ -72,6 +75,8 @@ def _text(value, limit: int | None = None) -> str:
 class FilmScriptWriter:
     def __init__(self, db: Session):
         self.db = db
+        # The episode's verified texts; None when the hadith library is not used.
+        self._refs: list[dict] | None = None
 
     # ------------------------------------------------------------ public
 
@@ -108,6 +113,7 @@ class FilmScriptWriter:
             raise ValidationError("Adegan yang ditulis ulang tidak ditemukan.")
         total = len(shots)
         known = {c.key: c for c in self._characters(series.id)}
+        self._refs = episode.refs
 
         def is_frame(number: int) -> bool:
             return number <= FRAME_SHOTS or number > total - FRAME_SHOTS
@@ -209,6 +215,7 @@ class FilmScriptWriter:
             raise ValidationError("Episode ini tidak punya item di daftar episode.")
         count = shot_count(episode.target_seconds or 300)
         stored = {c.key: c for c in self._characters(series.id)}
+        self._refs = None if hadith_library.is_empty(self.db) else find_refs(self.db, item, self._ask_research(business))
 
         outline = self._ask(
             business,
@@ -253,6 +260,7 @@ class FilmScriptWriter:
             self.db.add(character)
         for row in rows:
             self.db.add(FilmShot(episode_id=episode.id, approval="needs_approval", **row))
+        episode.refs = self._refs
         episode.title = outline["title"] or item.title
         episode.lesson = outline["lesson"]
         episode.status = "needs_approval"
@@ -266,19 +274,33 @@ class FilmScriptWriter:
             )
         )
 
-    def _ask(self, business, build_prompt, parse, *, max_tokens: int):
+    def _ask(self, business, build_prompt, parse, *, max_tokens: int, system: str = SYSTEM):
         """One model call, re-asked with the problem list when the reply is unreadable or fails the checks."""
         problems: list[str] = []
         for _ in range(REPAIR_ATTEMPTS + 1):
             prompt = build_prompt("; ".join(problems[:10]))
             try:
-                data = free_json_call(self.db, business, system=SYSTEM, prompt=prompt, max_tokens=max_tokens)
+                data = free_json_call(self.db, business, system=system, prompt=prompt, max_tokens=max_tokens)
                 return parse(data)
             except _Invalid as exc:
                 problems = exc.args[0]
             except UnreadableReplyError as exc:
                 problems = [exc.message]
         raise ValidationError("Naskah tidak lolos pemeriksaan: " + "; ".join(problems[:5]))
+
+    def _ask_research(self, business):
+        """The re-asking call for the reference search; the finder's ValueError is a fixable reply."""
+
+        def ask(build_prompt, parse):
+            def checked(data):
+                try:
+                    return parse(data if isinstance(data, dict) else {})
+                except ValueError as exc:
+                    raise _Invalid([str(exc)]) from exc
+
+            return self._ask(business, build_prompt, checked, max_tokens=4000, system=RESEARCH_SYSTEM)
+
+        return ask
 
     # ------------------------------------------------------------ outline
 
@@ -387,7 +409,8 @@ class FilmScriptWriter:
             f"- Mark any claim without a source with {MISSING_REF}.\n\n"
             f"Episode source book: {item.source_book}\n"
             f"Episode: {item.position}. {item.title} (era: {item.era})\n"
-            f"Summary: {item.summary}\nKey events: {events}\n\n"
+            f"Summary: {item.summary}\nKey events: {events}\n"
+            f"{refs_block(self._refs)}\n"
             f"CHARACTERS (use these keys):\n{cast}\n"
         )
 
@@ -484,6 +507,11 @@ class FilmScriptWriter:
             frame=part["frame"],
             extra_forbidden=series.extra_forbidden or [],
         )
+        if self._refs is not None and not part["frame"]:
+            for shot in (s for s in raw if isinstance(s, dict)):
+                problem = source_problem(_text(shot.get("source_ref")), self._refs)
+                if problem:
+                    problems.append(f"adegan {shot.get('number')}: {problem}")
         if problems:
             raise _Invalid(problems)
         rows = []

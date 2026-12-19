@@ -387,7 +387,11 @@ def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     series = service.get_series(episode.series_id)
     characters = {c.key: c for c in service.characters(series.id)}
     shots = db.scalars(select(FilmShot).where(FilmShot.episode_id == episode.id).order_by(FilmShot.number)).all()
-    return {**_episode_head(episode), "shots": [_shot(s, series, characters) for s in shots]}
+    return {
+        **_episode_head(episode),
+        "refs": episode.refs,
+        "shots": [_shot(s, series, characters) for s in shots],
+    }
 
 
 @router.get("/films/episodes/{episode_id}/pack")

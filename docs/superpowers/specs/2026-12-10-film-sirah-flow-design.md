@@ -252,3 +252,7 @@ untuk adegan tertentu. Halaman Paket Flow menulis mode yang disarankan per adega
 - Cara memecah panggilan Gemini untuk naskah panjang.
 - Detail mixing audio (level ducking, fade).
 - Urutan pengerjaan di dalam tiap tahap.
+
+## 2026-12-19: rujukan hadits terverifikasi
+
+Sebelum outline, penulis naskah mencari rujukan: model mengusulkan potongan teks Arab dan kata kunci, aplikasi mencarinya di pustaka hadits terbuka (fawazahmed0/hadith-api: Bukhari, Muslim, empat Sunan; Al-Qur'an dengan terjemahan Mujamma' Raja Fahd), membuang hadits Sunan yang tidak dinilai shahih/hasan oleh Al-Albani, lalu model memilih yang relevan. Hasilnya disimpan di `film_episodes.refs` (R1, R2, ...). Adegan cerita wajib mengutip kunci R atau [PERLU RUJUKAN]. Pustaka diisi sekali di server: `python -m app.services.hadith_library`. Bila pustaka kosong, naskah ditulis seperti sebelumnya (`refs` = null).

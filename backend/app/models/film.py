@@ -86,6 +86,8 @@ class FilmEpisode(UUIDPrimaryKeyMixin, Base):
     status: Mapped[str] = mapped_column(String(30), default="drafting")
     error: Mapped[str] = mapped_column(String(1000), default="")
     draft_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Verified texts the script may cite (R1, R2, ...); None: written without the hadith library.
+    refs: Mapped[list | None] = mapped_column(JSON, nullable=True)
     approved_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -125,6 +127,26 @@ class FilmQuota(UUIDPrimaryKeyMixin, Base):
     business_id: Mapped[uuid.UUID] = _fk("businesses")
     day: Mapped[date] = mapped_column(Date, nullable=False)
     shot_ids: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class HadithText(Base):
+    """One hadith (Arabic + Indonesian) or one Qur'an verse from the open hadith/Qur'an library."""
+
+    __tablename__ = "hadith_texts"
+    __table_args__ = (UniqueConstraint("collection", "number", name="uq_hadith_collection_number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # bukhari | muslim | abudawud | tirmidhi | nasai | ibnmajah | quran
+    collection: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    # The library's hadith number, or "surah:verse" for the Qur'an.
+    number: Mapped[str] = mapped_column(String(20), nullable=False)
+    book: Mapped[str] = mapped_column(String(300), default="")
+    arabic: Mapped[str] = mapped_column(Text, default="")
+    # Arabic without vowel marks and with letters normalized, for phrase search.
+    arabic_plain: Mapped[str] = mapped_column(Text, default="")
+    indonesian: Mapped[str] = mapped_column(Text, default="")
+    # Al-Albani's grade (Sunan only); empty for Bukhari, Muslim and the Qur'an.
+    grade: Mapped[str] = mapped_column(String(100), default="")
 
 
 class TelegramLink(UUIDPrimaryKeyMixin, Base):
