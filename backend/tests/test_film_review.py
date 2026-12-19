@@ -110,6 +110,7 @@ def test_prompt_allows_salaf_tafsir_and_quranic_sequence():
     episode = _Ep(number=1, title="t", lesson="l", refs=[])
     text = review_prompt(episode, [])
     assert "Ibnu Katsir" in text and "not repetition" in text and '"severity"' in text
+    assert "Ka'bah building" in text and "in other words" in text and "No real story" in text
 
 
 def test_minor_notes_left_in_the_last_round_do_not_block(client, owner_headers, business, monkeypatch, notices):

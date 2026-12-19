@@ -30,11 +30,13 @@ MAJOR (the script cannot be published with it):
 1. A claim, event, detail or quote that the cited references (source_ref keys) do not support, or a weak (dha'if) story.
 2. Any aqidah problem (e.g. a prophet doubting Allah), anything disrespectful, or a prophet/his family shown or voiced.
 3. Words of a prophet or anyone else read without saying who speaks (e.g. narration quoting Ibrahim must say "Nabi Ibrahim berkata ...").
+4. Something shown or said that did not exist yet at that time (e.g. the Ka'bah building before Nabi Ibrahim and Ismail built it, QS 2:127; Makkah town before people settled there).
+5. No real story: most narrated shots only restate the same verse or give advice, while the central events of the references (who did what, who said what, in order) are left out.
 
 MINOR (should be fixed, but does not block publishing):
-4. The SAME event told twice (e.g. two shots both narrating that he saw the moon rise).
-5. Filler narration that says nothing concrete.
-6. Language that is not simple, kind Indonesian for children.
+6. The SAME event or the SAME part of a verse told twice, also in other words (e.g. two shots both saying they were left "atas perintah Allah", or two shots both asking for "rezeki buah-buahan").
+7. Filler narration that says nothing concrete, e.g. more than two shots in a row of advice about tawakal or ketenangan without any event.
+8. Language that is not simple, kind Indonesian for children.
 
 NOT problems (do not report these):
 - A short explanation of meaning taken from salaf tafsir (Ibnu Katsir, As-Sa'di, Ath-Thabari), such as saying Nabi Ibrahim spoke "untuk menegakkan hujjah" to his people, as long as it adds no new event.
