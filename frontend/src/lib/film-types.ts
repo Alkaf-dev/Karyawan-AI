@@ -99,7 +99,18 @@ export type FilmPackShot = {
 };
 
 export type FilmPack = {
-  episode: { id: string; series_id: string; number: number; title: string; status: string };
+  episode: {
+    id: string;
+    series_id: string;
+    number: number;
+    title: string;
+    status: string;
+    /** Stage 2: none | assembling | uploading | published | failed */
+    video_status: string;
+    video_error: string;
+    youtube_video_id: string | null;
+    youtube_privacy: string;
+  };
   /** Start pictures come from the laptop; off: clips are made in Flow from the prompt. */
   pictures: boolean;
   progress: { done: number; total: number };

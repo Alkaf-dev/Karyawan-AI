@@ -4,7 +4,7 @@
 // (from the prompt alone, or with the Umar/Kakek sheets made in Flow; with laptop pictures on, from the
 // downloaded start picture), then uploads the MP4 here.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Brush, Check, Copy, Download, Pencil, Upload } from "lucide-react";
+import { Brush, Check, Copy, Download, Pencil, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { useToast } from "@/components/providers";
@@ -242,13 +242,62 @@ function ShotCard({
   );
 }
 
+function VideoStatus({
+  episode,
+  retrying,
+  onRetry,
+}: {
+  episode: FilmPack["episode"];
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  switch (episode.video_status) {
+    case "assembling":
+      return <p className="text-xs text-teal-200">Karyawan sedang merakit video dan suara narator…</p>;
+    case "uploading":
+      return <p className="text-xs text-teal-200">Sedang diunggah ke YouTube…</p>;
+    case "published":
+      return episode.youtube_video_id ? (
+        <p className="text-xs text-emerald-300">
+          Sudah di YouTube:{" "}
+          <a
+            className="underline"
+            href={`https://youtu.be/${episode.youtube_video_id}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Tonton di YouTube
+          </a>
+          {episode.youtube_privacy === "private" ? " (masih Private sampai audit YouTube disetujui)" : null}
+        </p>
+      ) : null;
+    case "failed":
+      return (
+        <div className="space-y-1.5">
+          <p className="text-xs text-rose-300">Video gagal dirakit/diunggah: {episode.video_error}</p>
+          {episode.status === "clips_complete" ? (
+            <Button size="sm" variant="outline" loading={retrying} onClick={onRetry}>
+              <RefreshCw className="size-3.5" /> Rakit &amp; unggah lagi
+            </Button>
+          ) : null}
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
 export function FilmFlowPack({ episodeId }: { episodeId: string }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const pack = useQuery({
     queryKey: ["film-pack", episodeId],
     queryFn: () => get<FilmPack>(`/films/episodes/${episodeId}/pack`),
-    refetchInterval: (query) => (query.state.data?.shots.some((shot) => shot.frame_pending) ? 10000 : false),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      const working = data && ["assembling", "uploading"].includes(data.episode.video_status);
+      return working || data?.shots.some((shot) => shot.frame_pending) ? 10000 : false;
+    },
   });
   const detail = useQuery({
     queryKey: ["film-episode", episodeId],
@@ -269,6 +318,15 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
       await refresh();
     },
     onError: (error) => toast({ title: "Gagal mengantre gambar", description: apiErrorMessage(error), tone: "error" }),
+  });
+
+  const publish = useMutation({
+    mutationFn: () => post(`/films/episodes/${episodeId}/publish`),
+    onSuccess: async () => {
+      toast({ title: "Karyawan mulai lagi", description: "Video dirakit dan diunggah ulang.", tone: "success" });
+      await refresh();
+    },
+    onError: (error) => toast({ title: "Belum bisa diulang", description: apiErrorMessage(error), tone: "error" }),
   });
 
   const data = pack.data;
@@ -305,8 +363,9 @@ export function FilmFlowPack({ episodeId }: { episodeId: string }) {
             ) : undefined
           }
         />
-        <div className="p-5 pt-3">
+        <div className="space-y-2 p-5 pt-3">
           <Progress value={percent} />
+          <VideoStatus episode={data.episode} retrying={publish.isPending} onRetry={() => publish.mutate()} />
         </div>
       </Card>
       {todayShots.length ? (
