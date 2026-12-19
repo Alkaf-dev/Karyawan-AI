@@ -206,3 +206,17 @@ def test_on_screen_characters_are_screened_for_banned_names():
         problems = validate_shots([_dict(_shot(characters=[key], dialogue=None))], chars,
                                   first_number=1, count=1, frame=False)
         assert any("tidak boleh tampil" in p and key in p for p in problems), problems
+
+def test_plan_and_script_prompts_demand_authentic_reports():
+    from types import SimpleNamespace
+
+    from app.services.film_plan import build_prompt
+    from app.services.film_rules import AUTHENTIC_REPORTS
+    from app.services.film_script import CONTENT_RULES
+
+    assert AUTHENTIC_REPORTS in CONTENT_RULES
+    plan = build_prompt(SimpleNamespace(title="Film Sirah", extra_forbidden=[]))
+    assert AUTHENTIC_REPORTS in plan
+    assert "search for the truth" not in plan
+    for weak in ("spider web", "Thala'al Badru", "thulaqa'"):
+        assert weak in AUTHENTIC_REPORTS

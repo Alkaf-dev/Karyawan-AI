@@ -28,6 +28,13 @@ FORBIDDEN_ON_SCREEN: tuple[str, ...] = (
     "ruqayyah", "ummu kultsum", "ummu kulthum",
 )
 
+AUTHENTIC_REPORTS = """AUTHENTIC REPORTS ONLY (the owner follows the salaf way):
+- Use only what the Qur'an states and what is reported in sahih or hasan narrations, as the scholars of hadith judged them (e.g. Al-Bukhari, Muslim; graded by Al-Albani). Weak (dha'if) or baseless stories are NOT told, even if they are popular.
+- Known weak stories that must NOT appear: the spider web and the doves at the cave of Tsur; the Prophet throwing dust on the heads of the men besieging his house; the song "Thala'al Badru" at the arrival in Madinah; "idzhabu fa antumut thulaqa'" at the conquest of Makkah; wonders at the Prophet's birth (Kisra's palace shaking, the Persian fire going out); the "nur Muhammad".
+- Zamzam: the angel dug the ground with his heel (Al-Bukhari), not the baby's foot. The chest-opening: Jibril washed the heart with Zamzam water in a golden basin (Muslim).
+- Prophet Ibrahim and the stars (Al-An'am 74-83): he was arguing against his people's star worship, never doubting or searching for his Lord.
+- Prefer the wording of the sahih report; when a detail is disputed, leave it out instead of guessing."""
+
 RULES_LINE = (
     "RULES: no text or subtitles on screen; no music; the Prophet (peace be upon him) never appears; "
     "ALL characters are faceless (blank smooth faces, no eyes/nose/mouth, or face in shadow); "

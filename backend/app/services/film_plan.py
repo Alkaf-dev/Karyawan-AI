@@ -12,7 +12,7 @@ from app.models.base import utcnow
 from app.models.business import Business
 from app.models.film import FilmPlanItem, FilmSeries
 from app.services.film_llm import UnreadableReplyError, free_json_call
-from app.services.film_rules import FORBIDDEN_ON_SCREEN
+from app.services.film_rules import AUTHENTIC_REPORTS, FORBIDDEN_ON_SCREEN
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ def build_prompt(series: FilmSeries, problem: str = "") -> str:
         f"Series: {series.title}\n"
         "Plan the episodes of ONE continuous, chronological story for children (Indonesian audience), "
         "told in order from Prophet Ibrahim to the passing of the Prophet Muhammad (peace be upon him).\n"
-        "The story starts with Prophet Ibrahim (his search for the truth, Hajar and Ismail in the valley, "
+        "The story starts with Prophet Ibrahim (arguing against his people's idols and stars, Hajar and Ismail in the valley, "
         "Zamzam, building the Ka'bah), then Ismail's descendants down to Quraisy, Abdul Muthalib, "
         "the Year of the Elephant, the Prophet's birth, and so on through the whole Sirah "
         "until his passing.\n"
@@ -45,6 +45,7 @@ def build_prompt(series: FilmSeries, problem: str = "") -> str:
         "Rules the later scripts must follow (keep episodes compatible): nobody on screen has a face; "
         f"these never appear on screen or speak (narration may mention them): {forbidden}. "
         "War is shown only from a first-person view, without blood.\n"
+        f"{AUTHENTIC_REPORTS}\n"
         "Write title, era, summary and key_events in Indonesian.\n"
         'Reply as JSON: {"items": [{"title": "...", "era": "...", "summary": "...", '
         '"key_events": ["..."], "source_book": "..."}]}'

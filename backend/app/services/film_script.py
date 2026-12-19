@@ -16,6 +16,7 @@ from app.models.business import Business
 from app.models.film import FilmCharacter, FilmEpisode, FilmPlanItem, FilmSeries, FilmShot
 from app.services.film_llm import UnreadableReplyError, free_json_call
 from app.services.film_rules import (
+    AUTHENTIC_REPORTS,
     FORBIDDEN_ON_SCREEN,
     MAX_DIALOGUE_WORDS,
     MAX_NARRATION_WORDS,
@@ -50,7 +51,9 @@ CONTENT_RULES = """CONTENT RULES (fixed, never break them):
 - War: first-person POV only (hands holding a sword or shield, dust, banners, sounds). No blood, no enemy faces, no casualties.
 - Language: simple Indonesian for children. Each episode has ONE lesson, stated at the end.
 - Sources: use the source book of the plan item; every part records its source. Mark every sentence that is not backed by a report with [PERLU RUJUKAN]; a script containing it cannot be approved.
-- No text or subtitles on screen. NO MUSIC at all: only dialogue, narrator and ambience."""
+- No text or subtitles on screen. NO MUSIC at all: only dialogue, narrator and ambience.
+
+""" + AUTHENTIC_REPORTS
 
 
 def shot_count(target_seconds: int) -> int:
