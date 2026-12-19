@@ -30,6 +30,8 @@ export type FilmSeries = {
   title: string;
   plan_status: string;
   plan_error: string;
+  /** The fact checker reviews and approves each script by itself. */
+  auto_approve: boolean;
   episodes?: FilmEpisodeSummary[];
 };
 

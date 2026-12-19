@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UUIDPrimaryKeyMixin, utcnow
@@ -30,6 +30,8 @@ class FilmSeries(UUIDPrimaryKeyMixin, Base):
     # none | drafting | draft_failed | needs_approval | approved
     plan_status: Mapped[str] = mapped_column(String(20), default="none")
     plan_error: Mapped[str] = mapped_column(String(1000), default="")
+    # The fact checker reviews each script and approves it when it passes (owner approval otherwise).
+    auto_approve: Mapped[bool] = mapped_column(Boolean, default=True)
     # When plan drafting last started (a stuck "drafting" may be rewritten after a while).
     draft_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

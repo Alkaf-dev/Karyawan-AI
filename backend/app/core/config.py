@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     # makes each clip from the prompt alone (Text to Video), or with the Umar/Kakek sheets the owner made
     # in Flow itself (Ingredients to Video).
     film_laptop_pictures: bool = False
+    # Automatic script review: rounds of check-and-rewrite before giving up, and approved episodes kept
+    # ready ahead of the owner's filming before the next script is written.
+    film_auto_review: bool = True  # server-wide switch; each series also has its own auto_approve
+    film_review_rounds: int = 3
+    film_stock_ahead: int = 2
     # Narrator of the assembled episode video (OpenAI TTS voice and style).
     film_narrator_voice: str = "onyx"
     film_narrator_instructions: str = (

@@ -185,7 +185,11 @@ def write_film_script(episode_id: str):
 
     db = SessionLocal()
     try:
+        from app.services.film_review import review_after_writing
+
         episode = FilmScriptWriter(db).write(uuid.UUID(episode_id))
+        review_after_writing(db, episode.id)  # the fact checker may approve it and start the next one
+        db.refresh(episode)
         return {"episode_id": episode_id, "status": episode.status}
     except Exception as exc:  # noqa: BLE001 - the writer recorded draft_failed; never raise
         logging.getLogger(__name__).exception("Film script task failed")

@@ -27,6 +27,7 @@ def _fake(monkeypatch, replies):
     monkeypatch.setattr(settings, "visual_planning_model", "free-model")
     monkeypatch.setattr(settings, "visual_planning_fallback_models", "")
     monkeypatch.setattr(settings, "celery_task_always_eager", True)
+    monkeypatch.setattr(settings, "film_auto_review", False)  # tests that need it switch it back on
     monkeypatch.setattr("app.services.ai.provider_is_configured", lambda *a, **k: True)
 
     def fake_llm(self, **kwargs):

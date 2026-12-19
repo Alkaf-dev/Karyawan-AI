@@ -376,6 +376,37 @@ function EpisodeError({ id, onRetry, busy }: { id: string; onRetry: () => void; 
   );
 }
 
+function AutoApproveSwitch({ series }: { series: FilmSeries }) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => patch<FilmSeries>(`/films/series/${series.id}`, { auto_approve: on }),
+    onSuccess: async (updated) => {
+      toast({
+        title: updated.auto_approve ? "Persetujuan otomatis menyala" : "Persetujuan otomatis mati",
+        description: updated.auto_approve
+          ? "Karyawan pemeriksa menyetujui naskah yang lolos."
+          : "Setiap naskah menunggu persetujuan Anda.",
+        tone: "success",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["film-series"] });
+    },
+    onError: (error) => toast({ title: "Gagal mengubah", description: apiErrorMessage(error), tone: "error" }),
+  });
+  return (
+    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+      <input
+        type="checkbox"
+        className="size-4 accent-teal-400"
+        checked={series.auto_approve}
+        disabled={toggle.isPending}
+        onChange={(event) => toggle.mutate(event.target.checked)}
+      />
+      Persetujuan otomatis
+    </label>
+  );
+}
+
 function SeriesSection({ series }: { series: FilmSeries }) {
   const episodes = series.episodes ?? [];
   const plan = useQuery({
@@ -385,7 +416,15 @@ function SeriesSection({ series }: { series: FilmSeries }) {
   });
   return (
     <Card>
-      <CardHeader title={series.title} />
+      <CardHeader
+        title={series.title}
+        description={
+          series.auto_approve
+            ? "Naskah diperiksa karyawan sampai 3 putaran; yang lolos langsung disetujui."
+            : "Setiap naskah menunggu persetujuan Anda."
+        }
+        action={<AutoApproveSwitch series={series} />}
+      />
       <div className="space-y-3 p-5">
         <PlanPanel series={series} plan={plan.data} episodes={episodes} />
         <EpisodeCards episodes={episodes} />

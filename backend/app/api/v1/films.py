@@ -30,6 +30,7 @@ class SeriesEdit(BaseModel):
     extra_forbidden: list[str] | None = Field(default=None, max_length=200)
     rules_note: str | None = Field(default=None, max_length=4000)
     style: str | None = Field(default=None, max_length=400)
+    auto_approve: bool | None = None
 
 
 class CharacterCreate(BaseModel):
@@ -60,6 +61,7 @@ def _series(service: FilmService, s: FilmSeries, *, with_episodes: bool = False)
         "extra_forbidden": list(s.extra_forbidden or []),
         "plan_status": s.plan_status,
         "plan_error": s.plan_error,
+        "auto_approve": s.auto_approve,
         "draft_started_at": iso(s.draft_started_at),
         "characters": [_character(c) for c in service.characters(s.id)],
     }

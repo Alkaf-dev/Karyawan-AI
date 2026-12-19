@@ -111,6 +111,8 @@ class FilmService:
             series.extra_forbidden = list(dict.fromkeys(t.strip() for t in terms if t.strip()))
         if "rules_note" in changes:
             series.rules_note = str(changes["rules_note"]).strip()
+        if "auto_approve" in changes:
+            series.auto_approve = bool(changes["auto_approve"])
         if "style" in changes:
             style = str(changes["style"]).strip()
             if not style:
@@ -333,12 +335,15 @@ class FilmService:
             self._write_inline(episode_id)
 
     def _write_inline(self, episode_id: uuid.UUID) -> None:
+        from app.services.film_review import review_after_writing
         from app.services.film_script import FilmScriptWriter
 
         try:
             FilmScriptWriter(self.db).write(episode_id)
         except Exception:  # noqa: BLE001 - already recorded on the episode as draft_failed
             log.exception("Film script failed")
+        else:
+            review_after_writing(self.db, episode_id)
         self.db.expire_all()
 
     def approve_plan(self, series: FilmSeries, user) -> FilmSeries:
@@ -390,7 +395,7 @@ class FilmService:
             return
         FilmPictures(self.db).redraw_shot(shot)
 
-    def approve_episode(self, episode: FilmEpisode, user) -> FilmEpisode:
+    def approve_episode(self, episode: FilmEpisode, user, *, write_next: bool = True) -> FilmEpisode:
         from app.services.audit import record_audit
         from app.services.film_rules import has_missing_reference
 
@@ -411,12 +416,12 @@ class FilmService:
         for shot in shots:
             shot.approval = "approved"
         episode.status = "approved"
-        episode.approved_by_user_id = user.id
+        episode.approved_by_user_id = user.id if user else None  # None: passed the automatic review
         episode.approved_at = utcnow()
         record_audit(
             self.db,
-            action="film.episode_approved",
-            user_id=user.id,
+            action="film.episode_approved" if user else "film.episode_auto_approved",
+            user_id=user.id if user else None,
             business_id=episode.business_id,
             entity_type="film_episode",
             entity_id=str(episode.id),
@@ -428,7 +433,8 @@ class FilmService:
             self._queue_pictures(episode)
         except Exception:  # noqa: BLE001 - the approval stands; pictures can be retried
             log.exception("Could not queue the film pictures")
-        self._write_next_after(episode)
+        if write_next:
+            self._write_next_after(episode)
         self.db.refresh(episode)
         return episode
 
@@ -440,6 +446,13 @@ class FilmService:
             )
         )
         if busy or series.plan_status != "approved":
+            return
+        ready = self.db.scalar(
+            select(func.count()).select_from(FilmEpisode).where(
+                FilmEpisode.series_id == series.id, FilmEpisode.status == "approved"
+            )
+        )
+        if ready >= settings.film_stock_ahead:  # enough scripts wait for filming; resumed at clips_complete
             return
         try:
             self.create_next_episode(series)
@@ -772,6 +785,7 @@ class FilmService:
                 f"✅ Semua {total} klip {episode.title} sudah masuk. Karyawan mulai merakit dan mengunggah videonya.",
             )
             self.queue_publish(episode)
+            self._write_next_after(episode)
         return shot
 
     # ------------------------------------------------------------ publish (stage 2)
