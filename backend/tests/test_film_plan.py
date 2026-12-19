@@ -310,3 +310,39 @@ def test_a_stuck_drafting_series_can_be_regenerated(client, owner_headers, busin
     _generate(client, owner_headers, series["id"])
     got = client.get(f"/api/v1/films/series/{series['id']}/plan", headers=owner_headers).json()
     assert got["plan_status"] == "needs_approval"
+
+
+def test_timed_out_first_model_falls_back_to_the_next(monkeypatch):
+    import httpx
+
+    from app.core.errors import ExternalServiceError
+    from app.services.film_llm import free_json_call
+
+    monkeypatch.setattr(settings, "visual_planning_provider", "gemini")
+    monkeypatch.setattr(settings, "visual_planning_model", "slow-model")
+    monkeypatch.setattr(settings, "visual_planning_fallback_models", "fast-model")
+    monkeypatch.setattr("app.services.ai.provider_is_configured", lambda *a, **k: True)
+    used: list[str] = []
+
+    def fake_llm(self, **kwargs):
+        used.append(kwargs["model"])
+        if kwargs["model"] == "slow-model":
+            try:
+                raise httpx.ReadTimeout("The read operation timed out")
+            except httpx.ReadTimeout as exc:
+                raise ExternalServiceError("AI provider request failed: timed out") from exc
+
+        class Result:
+            @staticmethod
+            def try_json():
+                return {"ok": True}
+
+        return Result(), None
+
+    monkeypatch.setattr(ContentFactory, "_run_llm", fake_llm)
+    db = SessionLocal()
+    try:
+        assert free_json_call(db, object(), system="s", prompt="p", max_tokens=10) == {"ok": True}
+    finally:
+        db.close()
+    assert used == ["slow-model", "fast-model"]

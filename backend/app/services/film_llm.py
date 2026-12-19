@@ -1,9 +1,10 @@
 """One JSON call to the free planning model(s). Never falls back to the agent's own (paid) model."""
 from __future__ import annotations
 
+import httpx
 from sqlalchemy.orm import Session
 
-from app.core.errors import ProviderBusyError, ValidationError
+from app.core.errors import ExternalServiceError, ProviderBusyError, ValidationError
 from app.models.business import Business
 from app.services.content_factory import ContentFactory
 
@@ -17,7 +18,7 @@ def free_json_call(db: Session, business: Business, *, system: str, prompt: str,
     planners = factory._visual_planners()
     if not planners or not planners[0]:
         raise ValidationError("Model gratis (VISUAL_PLANNING_PROVIDER) belum diatur.")
-    busy: ProviderBusyError | None = None
+    busy: ExternalServiceError | None = None
     for planner in planners:
         try:
             result, _ = factory._run_llm(
@@ -31,6 +32,11 @@ def free_json_call(db: Session, business: Business, *, system: str, prompt: str,
                 model=planner["model"],
             )
         except ProviderBusyError as exc:  # full or out of quota: try the next free backup
+            busy = busy or exc
+            continue
+        except ExternalServiceError as exc:  # a timed-out call: the next free backup may be faster
+            if not isinstance(exc.__cause__, httpx.TimeoutException):
+                raise
             busy = busy or exc
             continue
         data = result.try_json()
