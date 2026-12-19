@@ -9,7 +9,8 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.film import FilmEpisode, FilmShot
-from app.services.film_review import duplicate_problems, parse_review
+from app.models.film import FilmEpisode as _Ep
+from app.services.film_review import duplicate_problems, parse_review, review_prompt
 from tests.test_film_script import _approved_series, _clean_run, _fake, _next, _shot, prompts
 
 PASS = {"problems": []}
@@ -44,11 +45,13 @@ def test_duplicate_narration_is_found():
         (4, "Matahari terbit di ufuk timur dengan terang."),
     )]
     assert list(duplicate_problems(shots)) == [3]
-    assert "adegan 1" in duplicate_problems(shots)[3]
+    assert duplicate_problems(shots)[3][0] == "minor" and "adegan 1" in duplicate_problems(shots)[3][1]
 
 
 def test_parse_review_rejects_unknown_shots():
-    assert parse_review({"problems": [{"shot": 2, "note": "a"}, {"shot": 2, "note": "b"}]}, {1, 2}) == {2: "a b"}
+    assert parse_review({"problems": [{"shot": 2, "note": "a", "severity": "minor"}, {"shot": 2, "note": "b"}]},
+                        {1, 2}) == {2: ("major", "a b")}
+    assert parse_review({"problems": [{"shot": 1, "note": "x", "severity": "Minor"}]}, {1}) == {1: ("minor", "x")}
     with pytest.raises(ValueError):
         parse_review({"problems": [{"shot": 9, "note": "x"}]}, {1, 2})
 
@@ -101,3 +104,19 @@ def test_switched_off_series_waits_for_the_owner(client, owner_headers, business
     _next(client, owner_headers, series["id"])
     assert [e.status for e in _episodes(series["id"])] == ["needs_approval"]
     assert len(prompts) == 7 and notices == []
+
+
+def test_prompt_allows_salaf_tafsir_and_quranic_sequence():
+    episode = _Ep(number=1, title="t", lesson="l", refs=[])
+    text = review_prompt(episode, [])
+    assert "Ibnu Katsir" in text and "not repetition" in text and '"severity"' in text
+
+
+def test_minor_notes_left_in_the_last_round_do_not_block(client, owner_headers, business, monkeypatch, notices):
+    review = {"problems": [{"shot": 4, "severity": "minor", "note": "Kalimat agak panjang."}]}
+    fixed = {"shots": [_shot(4, False)]}
+    _auto(monkeypatch, [*_clean_run(), review, fixed, review, fixed, review])
+    series = _approved_series(client, owner_headers, business, n=1)
+    _next(client, owner_headers, series["id"])
+    assert [(e.number, e.status) for e in _episodes(series["id"])] == [(1, "approved")]
+    assert "3 putaran" in notices[0] and "Catatan ringan" in notices[0] and "Adegan 4" in notices[0]
