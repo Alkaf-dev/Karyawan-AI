@@ -91,6 +91,8 @@ class Settings(BaseSettings):
         "Bacakan dalam bahasa Indonesia yang baku dan hangat, seperti kakek yang bercerita kepada cucunya: "
         "tenang, jelas, tempo sedang, ramah untuk anak-anak."
     )
+    # Indonesian subtitles burned into the assembled episode (narration and dialogue).
+    film_subtitles: bool = True
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""
 

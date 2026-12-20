@@ -62,7 +62,9 @@ from app.core.errors import ValidationError  # noqa: E402
 from app.models.content import ContentAsset  # noqa: E402
 from app.models.film import FilmEpisode, FilmShot  # noqa: E402
 from app.services import film_video  # noqa: E402
-from app.services.film_video import FilmVideoEditor, assembly_command, narration_cues, tempo_for  # noqa: E402
+from app.services.film_video import (  # noqa: E402
+    FilmVideoEditor, assembly_command, narration_cues, subtitle_events, subtitle_file, tempo_for,
+)
 
 
 def test_narration_cues_skip_empty_and_offset():
@@ -161,3 +163,27 @@ def test_assemble_runs_tts_per_narrated_shot(client, owner_headers, business, mo
     assert spoken[0]["instructions"] == settings.film_narrator_instructions
     graph = commands[0][commands[0].index("-filter_complex") + 1]
     assert "concat=n=38" in graph and "adelay=16300|16300" in graph and "atempo=1.067" in graph
+    assert "ass=" in graph and commands[0][commands[0].index("-map") + 1] == "[vsub]"
+
+
+def test_subtitles_follow_narration_and_dialogue():
+    shots = [
+        SimpleNamespace(number=1, narration="", dialogue={"speaker": "UMAR", "tone": "x", "line": "Kek, benarkah?"}),
+        SimpleNamespace(number=2, narration="Malam itu gelap.", dialogue=None),
+        SimpleNamespace(number=3, narration="", dialogue=None),
+    ]
+    events = subtitle_events(shots, {1: 0.0, 2: 8.0, 3: 16.0}, {1: 8.0, 2: 8.0, 3: 8.0}, {2: (8.3, 11.0)})
+    assert events == [(0.5, 7.7, "Kek, benarkah?"), (8.3, 11.0, "Malam itu gelap.")]
+    script = subtitle_file(events + [(3700.0, 3701.5, "a {b} c")])
+    assert "PlayResX: 1280" in script and "DejaVu Sans" in script
+    assert "Dialogue: 0,0:00:00.50,0:00:07.70,Default,,0,0,0,,Kek, benarkah?" in script
+    assert "1:01:40.00,1:01:41.50" in script and "a (b) c" in script
+
+
+def test_assembly_command_burns_subtitles():
+    command = assembly_command([Path("a.mp4")], [8.0], [True], [], Path("o.mp4"), Path("/tmp/x/subtitles.ass"))
+    graph = command[command.index("-filter_complex") + 1]
+    assert "[vcat]ass=/tmp/x/subtitles.ass[vsub]" in graph
+    assert command[command.index("-map") + 1] == "[vsub]"
+    plain = assembly_command([Path("a.mp4")], [8.0], [True], [], Path("o.mp4"))
+    assert "ass=" not in plain[plain.index("-filter_complex") + 1]
