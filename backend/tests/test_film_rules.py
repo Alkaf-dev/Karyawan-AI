@@ -1,6 +1,7 @@
 from app.models.film import FilmCharacter, FilmSeries, FilmShot
 from app.services.film_rules import (
     build_flow_prompt,
+    continues_from,
     count_words,
     has_missing_reference,
     picture_prompt,
@@ -72,6 +73,41 @@ def test_prompt_has_every_fixed_block():
     framing = next(line for line in text.splitlines() if line.startswith("FRAMING:"))
     assert "UMAR is seen from behind" in framing and "no mouth" in framing
     assert text.index("CAMERA:") < text.index("FRAMING:") < text.index("ACTION")
+
+
+def test_prompt_carries_the_last_lines_of_the_conversation():
+    before = [
+        _shot(1, dialogue={"speaker": "UMAR", "tone": "curious", "line": "Satu"}, narration=""),
+        _shot(2, dialogue={"speaker": "GURU", "tone": "warm", "line": "Dua"}, narration="Tiga"),
+        _shot(3, dialogue=None, narration="Empat"),
+    ]
+    shot = _shot(4, dialogue={"speaker": "UMAR", "tone": "curious", "line": "Lima"}, narration="")
+    text = build_flow_prompt(_series(), _chars(), shot, before)
+    assert "CONVERSATION SO FAR (context only, do NOT speak these lines):" in text
+    assert '  GURU: "Dua"' in text and '  NARRATOR: "Tiga"' in text and '  NARRATOR: "Empat"' in text
+    assert '"Satu"' not in text  # only the last three lines
+    assert text.index("CONVERSATION SO FAR") < text.index("DIALOGUE: UMAR") < text.index("natural reply")
+    assert "only this one line is spoken" in text
+
+
+def test_first_shot_and_silent_shots_get_no_conversation():
+    first = build_flow_prompt(_series(), _chars(), _shot(1))
+    assert "CONVERSATION SO FAR" not in first and "natural reply" not in first and "CONTINUITY:" not in first
+    silent = build_flow_prompt(_series(), _chars(), _shot(2, dialogue=None), [_shot(1)])
+    assert "CONVERSATION SO FAR" not in silent
+
+
+def test_clip_in_the_same_place_continues_the_previous_one():
+    prev = _shot(1)
+    same = build_flow_prompt(_series(), _chars(), _shot(2), [prev])
+    assert "CONTINUITY: continues straight from the previous clip" in same
+    assert same.index("SETTING:") < same.index("CONTINUITY:") < same.index("CAMERA:")
+    elsewhere = build_flow_prompt(_series(), _chars(), _shot(2, location="a quiet house at dusk"), [prev])
+    assert "CONTINUITY:" not in elsewhere
+    assert continues_from(_shot(2), [prev]) == 1
+    assert continues_from(_shot(2, location="A Dark Desert Road "), [prev]) == 1
+    assert continues_from(_shot(2, location="a quiet house"), [prev]) is None
+    assert continues_from(_shot(1), []) is None
 
 
 def test_prompt_without_dialogue_has_no_dialogue_line():

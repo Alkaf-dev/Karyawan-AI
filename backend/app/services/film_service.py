@@ -672,7 +672,7 @@ class FilmService:
         return {wanted[key] for key, status in latest.items() if status == "failed"}
 
     def flow_pack(self, episode: FilmEpisode) -> dict:
-        from app.services.film_rules import build_flow_prompt, sheet_prompt
+        from app.services.film_rules import build_flow_prompt, continues_from, sheet_prompt
 
         series = self.get_series(episode.series_id)
         characters = self.characters(series.id)
@@ -683,8 +683,9 @@ class FilmService:
         failed = self._failed_frames(episode, shots) if pictures else set()
         frame_cast = {c.key for c in characters if c.kind == "frame"}
         out = []
-        for s in shots:
+        for i, s in enumerate(shots):
             approved = s.approval == "approved"
+            before = shots[:i]
             sheets = [
                 url
                 for key in (s.characters or [])
@@ -697,7 +698,8 @@ class FilmService:
                     "start": _clock(s.start_seconds),
                     "end": _clock(s.start_seconds + 8),
                     "approval": s.approval,
-                    "flow_prompt": build_flow_prompt(series, by_key, s) if approved else None,
+                    "flow_prompt": build_flow_prompt(series, by_key, s, before) if approved else None,
+                    "continues_from": continues_from(s, before),
                     "frame_url": self._asset_url(s.frame_asset_id),
                     "frame_pending": pictures and approved and s.frame_asset_id is None and s.id not in failed,
                     "frame_failed": pictures and approved and s.frame_asset_id is None and s.id in failed,

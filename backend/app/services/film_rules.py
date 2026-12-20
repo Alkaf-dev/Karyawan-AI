@@ -11,6 +11,7 @@ from app.services.film_service import FACELESS
 SHOT_SECONDS = 8
 MAX_DIALOGUE_WORDS = 15
 MAX_NARRATION_WORDS = 18
+CONTEXT_LINES = 3
 FRAME_KEYS = {"UMAR", "KAKEK"}
 MISSING_REF = "[PERLU RUJUKAN]"
 
@@ -225,7 +226,40 @@ def speaker_framing(speaker: str) -> str:
     )
 
 
-def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], shot: FilmShot) -> str:
+def spoken_lines(shots: Iterable[FilmShot]) -> list[str]:
+    """What is heard in these shots, in order: dialogue as SPEAKER: "line", narration as NARRATOR: "text"."""
+    out: list[str] = []
+    for s in shots:
+        d = s.dialogue
+        if isinstance(d, dict) and _text(d.get("line")).strip():
+            out.append(f'{d.get("speaker", "")}: "{d["line"].strip()}"')
+        if _text(s.narration).strip():
+            out.append(f'NARRATOR: "{s.narration.strip()}"')
+    return out
+
+
+def continues_from(shot: FilmShot, before: Sequence[FilmShot]) -> int | None:
+    """The previous shot's number when this shot stays in the same place, so the clip extends that one."""
+    if not before:
+        return None
+    prev = before[-1]
+    same = _text(prev.location).strip().lower() == _text(shot.location).strip().lower()
+    return prev.number if same and _text(shot.location).strip() else None
+
+
+CONTINUITY_LINE = (
+    "CONTINUITY: continues straight from the previous clip - same room, same furniture, same seating positions, "
+    "same light; starts exactly where the previous clip ended."
+)
+
+
+def build_flow_prompt(
+    series: FilmSeries,
+    characters: dict[str, FilmCharacter],
+    shot: FilmShot,
+    before: Sequence[FilmShot] = (),
+) -> str:
+    """`before` is every earlier shot of the episode in order: it gives the conversation and the continuity."""
     lines = [
         f"STYLE: {series.style}, 16:9, 24fps.",
         "CHARACTERS (identical every scene):",
@@ -233,6 +267,8 @@ def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], 
     for c in _on_screen(characters, shot):
         lines.append(f"  - {c.key}: {c.description}, {FACELESS}.")
     lines.append(f"SETTING: {shot.location}")
+    if continues_from(shot, before) is not None:
+        lines.append(CONTINUITY_LINE)
     lines.append(f"CAMERA: {shot.camera}")
     if shot.dialogue:
         lines.append(speaker_framing(shot.dialogue["speaker"]))
@@ -241,7 +277,16 @@ def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], 
         lines.append(f"  {act['from']}-{act['to']}s  {act['text']}")
     if shot.dialogue:
         d = shot.dialogue
+        context = spoken_lines(before)[-CONTEXT_LINES:]
+        if context:
+            lines.append("CONVERSATION SO FAR (context only, do NOT speak these lines):")
+            lines.extend(f"  {line}" for line in context)
         lines.append(f'DIALOGUE: {d["speaker"]} ({d["tone"]}, Indonesian): "{d["line"]}"')
+        if context:
+            lines.append(
+                "Spoken as a natural reply to the conversation above, after a short pause; "
+                "only this one line is spoken in this clip."
+            )
     lines.append(f"AUDIO: {shot.ambience}. No music.")
     lines.append(RULES_LINE)
     return "\n".join(lines)

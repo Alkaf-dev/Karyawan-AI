@@ -98,6 +98,8 @@ export type FilmPackShot = {
   sheet_urls: string[];
   clip_url: string | null;
   mode: string;
+  /** The previous shot's number when this one stays in the same place: extend that clip in Flow. */
+  continues_from: number | null;
 };
 
 export type FilmPack = {

@@ -241,7 +241,9 @@ def _episode_head(e: FilmEpisode) -> dict:
     }
 
 
-def _shot(s: FilmShot, series: FilmSeries, characters: dict[str, FilmCharacter]) -> dict:
+def _shot(
+    s: FilmShot, series: FilmSeries, characters: dict[str, FilmCharacter], before: list[FilmShot] | None = None
+) -> dict:
     return {
         "id": str(s.id),
         "number": s.number,
@@ -260,7 +262,7 @@ def _shot(s: FilmShot, series: FilmSeries, characters: dict[str, FilmCharacter])
         "owner_note": s.owner_note,
         "frame_asset_id": str(s.frame_asset_id) if s.frame_asset_id else None,
         "clip_asset_id": str(s.clip_asset_id) if s.clip_asset_id else None,
-        "flow_prompt": build_flow_prompt(series, characters, s) if s.approval == "approved" else None,
+        "flow_prompt": build_flow_prompt(series, characters, s, before or []) if s.approval == "approved" else None,
     }
 
 
@@ -331,7 +333,12 @@ def _shot_for(db, user, shot_id: uuid.UUID) -> tuple[FilmService, FilmShot]:
 def _shot_response(service: FilmService, shot: FilmShot) -> dict:
     episode = service.db.get(FilmEpisode, shot.episode_id)
     series = service.get_series(episode.series_id)
-    return _shot(shot, series, {c.key: c for c in service.characters(series.id)})
+    before = service.db.scalars(
+        select(FilmShot)
+        .where(FilmShot.episode_id == shot.episode_id, FilmShot.number < shot.number)
+        .order_by(FilmShot.number)
+    ).all()
+    return _shot(shot, series, {c.key: c for c in service.characters(series.id)}, list(before))
 
 
 @router.post("/films/episodes/{episode_id}/approve")
@@ -403,7 +410,7 @@ def get_episode(episode_id: uuid.UUID, user: CurrentUser, db: DB):
     return {
         **_episode_head(episode),
         "refs": episode.refs,
-        "shots": [_shot(s, series, characters) for s in shots],
+        "shots": [_shot(s, series, characters, list(shots[:i])) for i, s in enumerate(shots)],
     }
 
 

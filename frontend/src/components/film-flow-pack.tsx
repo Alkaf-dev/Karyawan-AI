@@ -139,6 +139,7 @@ function ShotCard({
         {today ? <Badge tone="accent">Hari ini</Badge> : null}
         {pack.clip_url ? <Badge tone="success">Klip ada</Badge> : <Badge>Belum ada klip</Badge>}
         {!approved ? <Badge tone="warning">Perlu disetujui</Badge> : null}
+        {pack.continues_from ? <Badge>Lanjutan adegan {pack.continues_from}</Badge> : <Badge>Adegan baru</Badge>}
       </div>
 
       {!approved ? (
@@ -194,6 +195,11 @@ function ShotCard({
             <p className="text-[10px] text-slate-500">
               Mode Flow: <span className="text-slate-300">{pack.mode}</span>
               {MODE_HINTS[pack.mode] ? ` · ${MODE_HINTS[pack.mode]}` : null}
+            </p>
+            <p className="text-[10px] text-teal-200">
+              {pack.continues_from
+                ? `Bersambung: di Flow, minta agen melanjutkan video adegan ${pack.continues_from} (jangan buat dari awal), lalu tempel prompt ini.`
+                : "Tempat baru: buat video baru dari prompt ini."}
             </p>
             {!pictures && pack.mode === "Ingredients to Video" ? (
               pack.sheet_urls.length ? (

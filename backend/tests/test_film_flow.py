@@ -634,6 +634,13 @@ def test_without_laptop_pictures_nothing_is_queued_and_flow_modes_follow_the_cas
         frame_cast = {"UMAR", "KAKEK"} & set(detail[s["id"]]["characters"])
         assert s["mode"] == ("Ingredients to Video" if frame_cast else "Text to Video"), s["number"]
     assert {s["mode"] for s in shots} == {"Ingredients to Video", "Text to Video"}
+    # a shot in the same place as the one before continues that clip; its prompt and the detail agree
+    assert shots[0]["continues_from"] is None
+    for prev, s in zip(shots, shots[1:]):
+        same = detail[prev["id"]]["location"].strip().lower() == detail[s["id"]]["location"].strip().lower()
+        assert s["continues_from"] == (prev["number"] if same else None)
+        assert ("CONTINUITY:" in s["flow_prompt"]) == same
+        assert s["flow_prompt"] == detail[s["id"]]["flow_prompt"]
     # asking the laptop to draw is refused while the pictures are off
     queued = client.post(f"/api/v1/films/episodes/{episode['id']}/pictures", headers=owner_headers)
     assert queued.status_code == 422 and "dimatikan" in queued.text
