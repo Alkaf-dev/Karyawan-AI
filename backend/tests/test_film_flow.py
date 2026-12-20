@@ -661,6 +661,31 @@ def test_without_laptop_pictures_nothing_is_queued_and_flow_modes_follow_the_cas
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
+def test_next_shot_in_the_same_place_offers_the_last_picture_of_the_clip(client, owner_headers, business, monkeypatch):
+    series, episode = _approved_episode(client, owner_headers, business, monkeypatch, pictures=False)
+    url = f"/api/v1/films/episodes/{episode['id']}/pack"
+    shots = client.get(url, headers=owner_headers).json()["shots"]
+    prev, nxt = next((p, s) for p, s in zip(shots, shots[1:]) if s["continues_from"] == p["number"])
+    assert nxt["previous_last_frame_url"] is None  # no clip yet
+    _probe(monkeypatch, 8.0)
+    monkeypatch.setattr("app.services.film_service.last_frame_png", lambda path: PNG)
+    assert _upload(client, owner_headers, prev["id"], MP4).status_code == 200
+    by_id = {s["id"]: s for s in client.get(url, headers=owner_headers).json()["shots"]}
+    frame = by_id[nxt["id"]]["previous_last_frame_url"]
+    assert frame and frame.endswith(".png")
+    new_place = [s for s in by_id.values() if s["continues_from"] is None]
+    assert new_place and all(s["previous_last_frame_url"] is None for s in new_place)
+
+
+def test_last_frame_is_skipped_without_ffmpeg(client, owner_headers, business, monkeypatch):
+    from pathlib import Path
+
+    from app.services import film_service
+
+    monkeypatch.setattr(film_service.shutil, "which", lambda name: None)
+    assert film_service.last_frame_png(Path("missing.mp4")) is None
+
+
 def test_owner_uploads_a_character_picture_made_in_flow(client, owner_headers, business, monkeypatch):
     series, episode = _approved_episode(client, owner_headers, business, monkeypatch, pictures=False)
     pack = client.get(f"/api/v1/films/episodes/{episode['id']}/pack", headers=owner_headers).json()

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
+import subprocess
 import tempfile
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -81,6 +83,23 @@ def _flow_mode(pictures: bool, frame_cast: set[str]) -> str:
 
 def _clock(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def last_frame_png(clip: Path) -> bytes | None:
+    """The clip's final picture, so the next shot can start from it in any Flow account; None when it can't be read."""
+    if not shutil.which("ffmpeg"):
+        return None
+    out = clip.with_name("last-frame.png")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-sseof", "-0.5", "-i", str(clip), "-update", "1", str(out)],
+            capture_output=True,
+            timeout=60,
+            check=True,
+        )
+        return out.read_bytes() if out.exists() and out.stat().st_size else None
+    except (subprocess.SubprocessError, OSError):
+        return None
 
 
 class FilmService:
@@ -600,6 +619,12 @@ class FilmService:
 
     # ------------------------------------------------------------ Flow pack, quota, clips
 
+    def _last_frame_url(self, clip_asset_id: uuid.UUID | None) -> str | None:
+        from app.models.content import ContentAsset
+
+        asset = self.db.get(ContentAsset, clip_asset_id) if clip_asset_id else None
+        return (asset.meta or {}).get("last_frame_url") if asset else None
+
     def _asset_url(self, asset_id: uuid.UUID | None) -> str | None:
         from app.models.content import ContentAsset
 
@@ -700,6 +725,11 @@ class FilmService:
                     "approval": s.approval,
                     "flow_prompt": build_flow_prompt(series, by_key, s, before) if approved else None,
                     "continues_from": continues_from(s, before),
+                    "previous_last_frame_url": (
+                        self._last_frame_url(before[-1].clip_asset_id)
+                        if continues_from(s, before) is not None
+                        else None
+                    ),
                     "frame_url": self._asset_url(s.frame_asset_id),
                     "frame_pending": pictures and approved and s.frame_asset_id is None and s.id not in failed,
                     "frame_failed": pictures and approved and s.frame_asset_id is None and s.id in failed,
@@ -747,6 +777,7 @@ class FilmService:
             probe_path = Path(tmp) / "clip.mp4"
             probe_path.write_bytes(data)
             seconds = probe_duration_seconds(probe_path)
+            last_frame = last_frame_png(probe_path)
         if seconds is not None and not (MIN_CLIP_SECONDS <= seconds <= MAX_CLIP_SECONDS):
             raise ValidationError(
                 f"Durasi klip {seconds:.1f} detik; harus sekitar 8 detik (6-10 detik)."
@@ -754,11 +785,19 @@ class FilmService:
         episode = self.db.get(FilmEpisode, shot.episode_id)
         storage = get_storage()
         url, path = storage.save_bytes(data, f"film-clip-{shot.number:02d}.mp4", subdir="clips")
+        frame_url, frame_path = (
+            storage.save_bytes(last_frame, f"film-akhir-{shot.number:02d}.png", subdir="frames")
+            if last_frame
+            else (None, None)
+        )
         try:
             asset = ContentAsset(
                 project_id=episode.project_id, business_id=episode.business_id, asset_type="clip",
                 name=f"Adegan {shot.number} (Google Flow)"[:300], storage_url=url, mime_type="video/mp4",
-                meta={"film_shot_id": str(shot.id), "source": "google_flow", "ai_generated": True},
+                meta={
+                    "film_shot_id": str(shot.id), "source": "google_flow", "ai_generated": True,
+                    "last_frame_url": frame_url,
+                },
             )
             self.db.add(asset)
             self.db.add(
@@ -768,6 +807,15 @@ class FilmService:
                     source="generated", license_note="Made by the owner in Google Flow.",
                 )
             )
+            if frame_path:
+                self.db.add(
+                    MediaFile(
+                        business_id=episode.business_id, project_id=episode.project_id,
+                        filename=frame_path.name, path=str(frame_path), mime_type="image/png",
+                        size_bytes=len(last_frame), checksum=storage.checksum(last_frame),
+                        source="generated", license_note="Last picture of a clip made in Google Flow.",
+                    )
+                )
             self.db.flush()
             shot.clip_asset_id = asset.id
             self.db.flush()
@@ -784,6 +832,8 @@ class FilmService:
         except Exception:
             self.db.rollback()
             path.unlink(missing_ok=True)
+            if frame_path:
+                frame_path.unlink(missing_ok=True)
             raise
         self.db.refresh(shot)
         if complete:

@@ -100,6 +100,8 @@ export type FilmPackShot = {
   mode: string;
   /** The previous shot's number when this one stays in the same place: extend that clip in Flow. */
   continues_from: number | null;
+  /** Last picture of the previous clip (same place): upload it to Flow as this shot's start. */
+  previous_last_frame_url: string | null;
 };
 
 export type FilmPack = {

@@ -201,6 +201,32 @@ function ShotCard({
                 ? `Bersambung: di Flow, minta agen melanjutkan video adegan ${pack.continues_from} (jangan buat dari awal), lalu tempel prompt ini.`
                 : "Tempat baru: buat video baru dari prompt ini."}
             </p>
+            {pack.continues_from && pack.previous_last_frame_url ? (
+              <div className="flex items-center gap-3 rounded-lg border border-teal-400/20 p-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={mediaUrl(pack.previous_last_frame_url)}
+                  alt={`Frame terakhir adegan ${pack.continues_from}`}
+                  className="w-28 rounded border border-white/8"
+                />
+                <div className="space-y-1 text-[10px] text-slate-400">
+                  <a
+                    href={mediaUrl(pack.previous_last_frame_url)}
+                    download={`akhir-adegan-${pack.continues_from}.png`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 text-[11px] text-teal-300 underline"
+                  >
+                    <Download className="size-3" /> Unduh frame terakhir adegan {pack.continues_from}
+                  </a>
+                  <p>Akun Flow lain: unggah gambar ini ke Flow sebagai awal video, lalu tempel prompt.</p>
+                </div>
+              </div>
+            ) : pack.continues_from ? (
+              <p className="text-[10px] text-slate-500">
+                Frame terakhir muncul di sini setelah klip adegan {pack.continues_from} diunggah.
+              </p>
+            ) : null}
             {!pictures && pack.mode === "Ingredients to Video" ? (
               pack.sheet_urls.length ? (
                 <div className="flex flex-wrap gap-3">
