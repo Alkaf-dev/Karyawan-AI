@@ -69,11 +69,14 @@ def test_prompt_has_every_fixed_block():
     assert "No music." in text
     assert RULES in text
     assert 'DIALOGUE: UMAR (whispering, Indonesian): "Mereka berangkat malam ini"' in text
+    framing = next(line for line in text.splitlines() if line.startswith("FRAMING:"))
+    assert "UMAR is seen from behind" in framing and "no mouth" in framing
+    assert text.index("CAMERA:") < text.index("FRAMING:") < text.index("ACTION")
 
 
 def test_prompt_without_dialogue_has_no_dialogue_line():
     text = build_flow_prompt(_series(), _chars(), _shot(dialogue=None))
-    assert "DIALOGUE:" not in text
+    assert "DIALOGUE:" not in text and "FRAMING:" not in text
     assert "AUDIO: wind in the desert. No music." in text
 
 

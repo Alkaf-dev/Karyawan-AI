@@ -217,6 +217,14 @@ def _on_screen(characters: dict[str, FilmCharacter], shot: FilmShot) -> list[Fil
     return [characters[k] for k in (shot.characters or []) if k in characters]
 
 
+def speaker_framing(speaker: str) -> str:
+    """A speaking faceless character tends to get a mouth in Flow: keep every face away from the camera."""
+    return (
+        f"FRAMING: {speaker} is seen from behind or over the shoulder while speaking, head turned away from the camera; "
+        "every face stays turned away or hidden in soft shadow; the voice is heard with no mouth or lips on screen."
+    )
+
+
 def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], shot: FilmShot) -> str:
     lines = [
         f"STYLE: {series.style}, 16:9, 24fps.",
@@ -226,6 +234,8 @@ def build_flow_prompt(series: FilmSeries, characters: dict[str, FilmCharacter], 
         lines.append(f"  - {c.key}: {c.description}, {FACELESS}.")
     lines.append(f"SETTING: {shot.location}")
     lines.append(f"CAMERA: {shot.camera}")
+    if shot.dialogue:
+        lines.append(speaker_framing(shot.dialogue["speaker"]))
     lines.append(f"ACTION (0-{SHOT_SECONDS}s):")
     for act in shot.actions or []:
         lines.append(f"  {act['from']}-{act['to']}s  {act['text']}")
